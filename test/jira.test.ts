@@ -24,10 +24,14 @@ test('a name cannot be slipped in through other parts, and addresses and code st
   expect(md(p(part('emoji', { text: '@octocat' }), txt(' '), part('emoji', { shortName: '<i>' }), txt(' '), part('status', { text: '@octo/team' })))).toBe(`@${Z}octocat \\<i> @${Z}octo/team`);
   expect(md(p(txt('@'), txt('octocat')))).toBe(`@${Z}octocat`);
   // Typed marks are text, never code, so nothing between them is left as it is.
-  for (const [given, safe] of [['`@octocat`', `\\\`@${Z}octocat\\\``], ['\\`@octocat', `\\\\\\\`@${Z}octocat`], ['a `b\n\n@octocat` c', `a \\\`b\n\n@${Z}octocat\\\` c`], ['&#64;octocat @&#111;ctocat', '\\&#64;octocat @\\&#111;ctocat'], ['\\<b>', '\\\\\\<b>']] as const) expect(md(p(txt(given)))).toBe(safe);
+  for (const [given, safe] of [['`@octocat`', `\\\`@${Z}octocat\\\``], ['\\`@octocat', `\\\\\\\`@${Z}octocat`], ['a `b\n\n@octocat` c', `a \\\`b\n\n@${Z}octocat\\\` c`], ['&#64;octocat @&#111;ctocat', '\\&#64;octocat @\\&#111;ctocat'], ['~~~', '\\~\\~\\~'], ['\\<b>', '\\\\\\<b>']] as const) expect(md(p(txt(given)))).toBe(safe);
   expect(md(p(txt('x'), txt('@octocat', 'em')))).toBe(`x_@${Z}octocat_`);
   expect(md(p(txt('a', 'code'), txt('b`c', 'code'), txt('@types/node', 'code')))).toBe(`\`a\`${Z}\`\`b\`c\`\`${Z}\`@types/node\``);
-  expect(md(p(txt('https://a.b/@octocat https://<@octocat')))).toBe('https://a.b/%40octocat https://\\<%40octocat');
+  expect(md(p(txt('https://a.b/@octocat https://<@octocat')))).toBe('https://a.b/%40octocat https://%3C%40octocat');
+  expect([md(p(txt('&'), txt('#64;octocat'))), md(p(txt('https://a.b/?x=1&'), txt('#64;octocat')))]).toEqual(['\\&#64;octocat', `https://a.b/?x=1&${Z}#64;octocat`]);
+  expect(md(p(txt('https://a.b/?x=1&y=2 R&D')))).toBe('https://a.b/?x=1&y=2 R\\&D');
+  expect(['mailto:@octocat', 'mailto:+@octocat', 'mailto:a@b.c?cc=@octocat'].map((url) => md(p(part('inlineCard', { url }))))).toEqual(['', '', '']);
+  expect(md(p(txt('~~~')), { type: 'codeBlock', content: [txt('~~~\n@octocat')] })).toBe('\\~\\~\\~\n\n```\n~~~\n@octocat\n```');
   expect(md(p(txt('https://a.b/@x', ['link', { href: 'https://a.b/@x' }]), txt(' '), txt('me', ['link', { href: 'mailto:a@b.c' }])))).toBe('https://a.b/%40x [me](mailto:a@b.c)');
   expect(md({ type: 'blockCard', attrs: { url: 'https://a.b/ @octocat' } }, { type: 'mediaSingle', content: [part('media', { alt: '@octocat.png' })] })).toBe(`https://a.b/%20%40octocat\n\n(Jira attachment: @${Z}octocat.png)`);
 });

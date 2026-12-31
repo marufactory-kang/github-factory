@@ -3,11 +3,14 @@ export interface Adf { type?: string; text?: string; content?: Adf[]; attrs?: Re
 
 const attr = (n: Adf, key: string) => { const v = n.attrs?.[key]; return typeof v === 'string' || typeof v === 'number' ? String(v) : ''; };
 /** Characters that could end the address early, or start something else, are written as %xx. */
-const web = (href: string) => { const s = href.trim(); return /^https?:/i.test(s) ? s.replace(/[\s<>`\\@]|&(?=#?\w+;)/g, encodeURIComponent) : /^mailto:/i.test(s) ? s.replace(/[\s<>`\\]|&(?=#?\w+;)/g, encodeURIComponent) : ''; };
-/** An @name would notify whoever has that name on GitHub. An @ at the very end counts too: the name may follow in the next part. */
-const calm = (s: string) => s.replace(/https?:\/\/[^\s)]+|(?<![a-z\d])@(?=[a-z\d]|$)/gi, (m) => (m === '@' ? '@\u200b' : m.replace(/@/g, '%40')));
-/** Text as it was typed: nothing in it may become a tag, code or a character code on GitHub. */
-const plain = (s: string) => calm(s).replace(/[\\<`]|&(?=#?\w+;)/g, '\\$&');
+const site = (s: string) => s.replace(/[\s<>`\\@]|&(?=#?\w+;)/g, encodeURIComponent);
+/** Only web addresses, and mail addresses of the plain kind. */
+const web = (href: string) => { const s = href.trim(); return /^https?:/i.test(s) ? site(s) : /^mailto:[\w.+-]*[a-z\d]@[a-z\d][a-z\d.-]*$/i.test(s) ? s : ''; };
+/**
+ * Text as it was typed: nothing in it may become a tag, code or a character code on GitHub.
+ * An @name would notify whoever has that name there. An @ at the very end counts too: the name may follow in the next part.
+ */
+const plain = (s: string) => s.replace(/https?:\/\/[^\s)]+|(?<![a-z\d])@(?=[a-z\d]|$)|[\\<`&~]/gi, (m) => (m === '@' ? '@\u200b' : m.length > 1 ? site(m) : `\\${m}`));
 const fence = (s: string, least: number) => '`'.repeat(Math.max(least, ...[...s.matchAll(/`+/g)].map((m) => m[0].length + 1)));
 const file = (n: Adf) => `(Jira attachment${attr(n, 'alt') ? `: ${plain(attr(n, 'alt'))}` : ''})`;
 
@@ -24,8 +27,8 @@ const styled = (n: Adf): string => {
   if (href) s = href === web(core!) ? href : `[${s}](${href.replace(/\(/g, '%28').replace(/\)/g, '%29')})`;
   return before + s + after;
 };
-/** Two pieces of code side by side are kept apart, or their marks would run together and end the code early. */
-const join = (parts: string[]) => parts.reduce((all, s) => all + (all.endsWith('`') && s.startsWith('`') ? '\u200b' : '') + s, '');
+/** Two parts are kept apart where they would otherwise read as one thing: code next to code, or an address ending in & with a character code going on after it. */
+const join = (parts: string[]) => parts.reduce((all, s) => all + ((all.endsWith('`') && s.startsWith('`')) || (/(?<!\\)&#?\w*$/.test(all) && /^[\w#;]/.test(s)) ? '\u200b' : '') + s, '');
 const inline = (list: Adf[] = []): string => join(list.map((n) => {
   switch (n.type) {
     case 'text': return styled(n);
