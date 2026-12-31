@@ -66,11 +66,13 @@ const api = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
     res.write('retry: 3000\n\n');
     let last = '', gone = false, leave = () => {};
-    const beat = setInterval(() => res.write(': \n\n'), 25_000);
+    const put = (text: string) => { if (!res.writableEnded && !res.destroyed) res.write(text); };
+    const beat = setInterval(() => put(': \n\n'), 25_000);
+    res.on('error', () => {}); // the page went away while something was being written; 'close' follows
     res.on('close', () => { gone = true; clearInterval(beat); leave(); });
     leave = await factory.join(s, {
-      send: (snap) => { const next = JSON.stringify(snap); if (next !== last) { last = next; res.write(`data: ${next}\n\n`); } },
-      end: () => res.end('event: out\ndata: {}\n\n'),
+      send: (snap) => { const next = JSON.stringify(snap); if (next !== last) { last = next; put(`data: ${next}\n\n`); } },
+      end: () => { if (!res.writableEnded) res.end('event: out\ndata: {}\n\n'); },
     });
     if (gone) leave();
     return;

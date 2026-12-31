@@ -116,7 +116,11 @@ export const factory = {
   leave(login: string) {
     const g = guests.get(login);
     if (!g) return;
-    clearTimeout(g.leaving); guests.delete(login); for (const l of g.lines.keys()) l.end(); forget(login); write(login, words('left', '나감'), null); broadcast();
+    clearTimeout(g.leaving); guests.delete(login);
+    const open = [...g.lines.keys()];
+    g.lines.clear(); // each line is ended once, also when someone still holds on to this guest
+    for (const l of open) l.end();
+    forget(login); write(login, words('left', '나감'), null); broadcast();
   },
   renew(session: Session) {
     const g = guests.get(session.login);
