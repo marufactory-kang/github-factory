@@ -79,6 +79,20 @@ export interface Snapshot {
   jira: boolean;
 }
 
+// ---- the log of a deploy
+
+/** stop: cancelled while it ran. */
+export interface LogStep { n: number; name: string; state: Exclude<StepState, 'none'> | 'stop'; from: string | null; to: string | null }
+export interface RunLog {
+  state: RunState;
+  url: string;
+  /** The server's clock, for how long the current step has been running. */
+  now: string;
+  jobs: { id: number; name: string; steps: LogStep[] }[];
+}
+/** What one finished step wrote. `cut`: only the end is here. */
+export interface StepLog { lines: ['' | 'cmd' | 'bad' | 'warn', string][]; cut: boolean }
+
 // ---- new issues
 
 /** An issue that does not exist yet: a card written out, or empty. */

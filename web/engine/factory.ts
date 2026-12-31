@@ -203,7 +203,7 @@ export class Factory {
       for (let i = 0; i < 6; i++) { const s = col * 6 + i, b = kept[i]; this.rack[s] = b ? { ...b, ...slot(s), id: `r${s}`, ms: 0 } : null; }
       this.next[col] = kept.length % 6;
     }
-    if (this.selected === w.id) this.selected = this.snap!.repos[0]?.id ?? 0;
+    if (this.selected === w.id) this.selected = byName(this.snap!.repos)[0]?.id ?? 0;
   }
   private setUp(first: boolean) {
     const s = this.snap!, mine = s.people.find((p) => p.login === s.me)?.seat ?? 0;
@@ -211,7 +211,7 @@ export class Factory {
     const walk = first && this.gate === 'check';
     this.me = this.walker(s.me, mine, walk);
     this.others = s.people.filter((p) => p.login !== s.me && p.seat >= 0).map((p) => this.walker(p.login, p.seat, false));
-    if (!s.repos.some((r) => r.id === this.selected)) this.selected = s.repos[0]?.id ?? 0;
+    if (!s.repos.some((r) => r.id === this.selected)) this.selected = byName(s.repos)[0]?.id ?? 0;
     this.meetRepos();
     void this.fidget(() => [this.me, ...this.others].filter((u) => this.idling(u)), DESK_ANTICS); void this.fidget(() => this.workers.filter((w) => this.idling(w)), DOCK_ANTICS);
     if (walk) void this.walkIn(); else if (!this.gate) this.cover = false;
@@ -540,5 +540,12 @@ export class Factory {
 export const failedRun = (r: Repo): Run | undefined => {
   const bad = (x?: Run) => (x && (x.state === 'bad' || x.state === 'cancelled') ? x : undefined), newest = (list: Run[]) => list.sort((a, b) => b.at.localeCompare(a.at))[0];
   return bad(newest(r.runs.filter((x) => x.kind === 'deploy'))) ?? r.runs.find((x) => x.kind === 'ci' && x.pr !== null && bad(x)) ?? bad(newest(r.runs.filter((x) => x.kind === 'ci' && x.pr === null)));
+};
+/** In the order of the alphabet, as the list beside the scene shows them. */
+export const byName = (list: Repo[]) => [...list].sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+/** The deploy a robot is busy with: the one on the line, or the one that failed. */
+export const deployAt = (r: Repo): Run | undefined => {
+  const going = r.runs.filter((x) => x.kind === 'deploy' && (x.state === 'running' || x.state === 'waiting' || x.state === 'queued')).sort((a, b) => b.at.localeCompare(a.at))[0], failed = failedRun(r);
+  return going ?? (failed?.kind === 'deploy' ? failed : undefined);
 };
 export const PULL_WORD: Record<Pull['status'], Words> = { ci: words('testing', '테스트 중'), cifail: words('tests failed', '테스트 실패'), review: words('needs review', '리뷰 대기'), fix: words('needs changes', '수정 대기'), merge: words('ready to merge', '머지 대기') };

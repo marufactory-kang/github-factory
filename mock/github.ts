@@ -101,17 +101,31 @@ export const startMock = (port: number, speed = 1) => {
     const now = Date.now(), last = j.steps.findLastIndex((s) => !s.skip && !/latest/i.test(s.name));
     const steps = j.steps.map((s, i) => {
       if (stopped) return { name: s.name, status: 'completed', conclusion: 'skipped' };
-      const from = t, end = (t += s.skip ? 0 : s.ms / speed);
+      const from = t, end = (t += s.skip ? 0 : s.ms / speed), started_at = iso(from), completed_at = iso(end);
       if (now < from) return { name: s.name, status: 'queued', conclusion: null };
       at = from;
-      if (now < end) return { name: s.name, status: 'in_progress', conclusion: null };
+      if (now < end) return { name: s.name, status: 'in_progress', conclusion: null, started_at };
       at = end;
       if (s.skip) return { name: s.name, status: 'completed', conclusion: 'skipped' };
-      if (j.fail && i === last) { stopped = true; return { name: s.name, status: 'completed', conclusion: 'failure' }; }
-      return { name: s.name, status: 'completed', conclusion: 'success' };
+      if (j.fail && i === last) { stopped = true; return { name: s.name, status: 'completed', conclusion: 'failure', started_at, completed_at }; }
+      return { name: s.name, status: 'completed', conclusion: 'success', started_at, completed_at };
     });
     const done = steps.every((s) => s.status === 'completed');
     return { steps, at, status: done ? 'completed' : now < j.from + 1200 / speed ? 'queued' : 'in_progress', conclusion: done ? (stopped ? 'failure' : 'success') : null };
+  };
+  const jobOf = (j: Job) => {
+    const g = progress(j), began = iso(j.from + 1200 / speed);
+    return { id: j.id * 100 + j.attempt, name: j.wf === 'ci' ? 'test' : 'deploy', status: g.status, conclusion: g.conclusion, steps: g.status === 'queued' ? [] : [{ name: 'Set up job', status: 'completed', conclusion: 'success', started_at: began, completed_at: began }, ...g.steps].map((s, i) => ({ number: i + 1, ...s })) };
+  };
+  /** Like GitHub: only for a step that ran and has ended, and a moment later. */
+  const written = (j: Job, step: number) => {
+    const s = jobOf(j).steps.find((x) => x.number === step) as { name: string; conclusion: string | null; completed_at?: string } | undefined, end = s?.completed_at ? Date.parse(s.completed_at) : Infinity;
+    if (!s || !['success', 'failure'].includes(s.conclusion ?? '') || Date.now() < end + 600) return null;
+    const run = s.name.startsWith('Run ') ? s.name : `Run ${s.name === 'Build' ? 'npm run build' : s.name === 'Deploy to server' ? './deploy.sh' : s.name.toLowerCase()}`, blue = (x: string) => `\x1b[36;1m${x}\x1b[0m`;
+    const said = s.name === 'Set up job' ? ['Current runner version: \'2.331.0\'', '##[group]Operating System', 'Ubuntu', '24.04.3', 'LTS', '##[endgroup]', 'Complete job name: deploy']
+      : [`##[group]${run}`, blue(run.slice(4)), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...(s.name === 'Build' ? ['vite v8.4.6 building for production...', 'transforming 10%\rtransforming 60%\r\x1b[32mtransforming 100%\x1b[0m', ...Array.from({ length: 40 }, (_, i) => `dist/assets/chunk-${hash(String(i)).slice(0, 8)}.js   ${(i * 7.3 + 2).toFixed(2)} kB`), '##[warning]Some chunks are larger than 500 kB', '\x1b[32m✓ built in 4.12s\x1b[39m']
+        : /checkout/.test(s.name) ? [`Syncing repository: ${OWNER}/demo`, 'token: ***', `HEAD is now at ${j.sha.slice(0, 7)}`] : s.name === 'Deploy to server' ? ['Connecting to the server', 'Copying 42 files <dist>', ...(s.conclusion === 'failure' ? ['rsync: connection unexpectedly closed (0 bytes received so far)', '##[error]Process completed with exit code 12.'] : ['Copied 42 files', 'Restarted'])] : ['Done'])];
+    return `\uFEFF${said.map((x, i) => `${iso(end - (said.length - i) * 20).replace('Z', '0000Z')} ${x}`).join('\n')}\n`;
   };
   const act = (b: { type: string; repo?: number; n?: number; by?: string }) => {
     const r = repos.find((x) => x.id === b.repo) ?? repos[0]!, by = b.by ?? 'hubot';
@@ -172,6 +186,8 @@ export const startMock = (port: number, speed = 1) => {
       if (req.method === 'POST') act({ type: body().type, repo: r.id, n: p.number, by: 'octocat' });
       return page(`${r.name} #${p.number}`, `<p>${p.title}</p><p>For real, the PR opens on GitHub. What you choose here shows up in the factory.</p>${p.open ? `<form method="post">${[['approve', 'Approve'], ['change', 'Request changes'], ['commit', 'Push changes'], ['merge', 'Merge']].map(([v, t]) => `<button name="type" value="${v}">${t}</button>`).join('')}</form>` : '<p>This PR is closed.</p>'}`);
     }
+    const blob = /^\/blob\/(\d+)\/(\d+)$/.exec(path); // GitHub keeps logs in a store of its own and only hands out a link
+    if (blob) { const j = repos.flatMap((x) => x.jobs).find((x) => x.id === Number(blob[1])); return send(200, (j && written(j, Number(blob[2]))) ?? '', 'text/plain'); }
     if (!me) return send(401, { message: 'Bad credentials' });
     if (path === '/user') return send(200, { login: me });
     const about = (x: Repo, number: number) => ({ number, title: `Issue ${number}`, body: '', ...x.written.get(number), html_url: `${base}/web/${x.name}/issues/${number}` });
@@ -189,10 +205,14 @@ export const startMock = (port: number, speed = 1) => {
     if (rest === '/pulls') return send(200, r.prs.filter((p) => p.open).map(view));
     const pr = /^\/pulls\/(\d+)(\/reviews)?$/.exec(rest), p = pr && r.prs.find((x) => x.number === Number(pr[1]));
     if (p) return send(200, pr[2] ? p.reviews : view(p));
-    if (rest === '/actions/runs') return send(200, { workflow_runs: r.jobs.slice(0, 50).map((j) => { const g = progress(j); return { id: j.id, name: j.wf === 'ci' ? 'CI' : 'Manual deploy', display_title: j.title, path: `.github/workflows/${j.wf}.yml`, event: j.event, status: g.status, conclusion: g.conclusion, head_branch: j.branch, head_sha: j.sha, html_url: `${base}/run/${j.id}`, run_attempt: j.attempt, updated_at: iso(g.at), created_at: iso(j.created), actor: { login: j.actor } }; }) });
-    const run = /^\/actions\/runs\/(\d+)\/(jobs|rerun-failed-jobs)$/.exec(rest), j = run && r.jobs.find((x) => x.id === Number(run[1]));
-    if (j && run[2] === 'jobs') { const g = progress(j); return send(200, { jobs: [{ status: g.status, steps: g.status === 'queued' ? [] : [{ name: 'Set up job', status: 'completed', conclusion: 'success' }, ...g.steps] }] }); }
+    const runOf = (j: Job) => { const g = progress(j); return { id: j.id, name: j.wf === 'ci' ? 'CI' : 'Manual deploy', display_title: j.title, path: `.github/workflows/${j.wf}.yml`, event: j.event, status: g.status, conclusion: g.conclusion, head_branch: j.branch, head_sha: j.sha, html_url: `${base}/run/${j.id}`, run_attempt: j.attempt, updated_at: iso(g.at), created_at: iso(j.created), actor: { login: j.actor } }; };
+    if (rest === '/actions/runs') return send(200, { workflow_runs: r.jobs.slice(0, 50).map(runOf) });
+    const run = /^\/actions\/runs\/(\d+)(?:\/(jobs|rerun-failed-jobs))?$/.exec(rest), j = run && r.jobs.find((x) => x.id === Number(run[1]));
+    if (j && !run[2]) return send(200, runOf(j));
+    if (j && run[2] === 'jobs') return send(200, { jobs: [jobOf(j)] });
     if (j) { Object.assign(j, { attempt: j.attempt + 1, from: Date.now(), fail: false }); return send(201, {}); }
+    const step = /^\/actions\/jobs\/(\d+)\/steps\/(\d+)\/logs$/.exec(rest), of = step && r.jobs.find((x) => x.id * 100 + x.attempt === Number(step[1]));
+    if (of && written(of, Number(step[2])) !== null) { res.writeHead(302, { location: `${base}/blob/${of.id}/${step[2]}` }); return res.end(); }
     if (/^\/actions\/workflows\/\d+\/dispatches$/.test(rest) && r.admins.includes(me)) {
       const b = body(), i = b.inputs, made = addDeploy(r, me, b.ref, { target: i.target, release: i.release === 'true', latest: i.latest === 'true' });
       return send(200, { workflow_run_id: made.id });

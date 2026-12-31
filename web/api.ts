@@ -1,5 +1,5 @@
 import { words, type Text, type Words } from '../shared/text.ts';
-import type { IssueDraft, OrderForm, OrderValues, Snapshot } from '../shared/types.ts';
+import type { IssueDraft, OrderForm, OrderValues, RunLog, Snapshot, StepLog } from '../shared/types.ts';
 
 const FAILED = words('The request could not be handled.', '요청을 처리하지 못했습니다.');
 export class ApiError extends Error {
@@ -19,7 +19,9 @@ export const api = {
   logout: () => call('/api/logout', {}),
   register: (name: string) => call<{ id: number }>('/api/repos', { name }),
   form: (id: number, ref?: string) => call<OrderForm>(`/api/repos/${id}/form${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`),
-  deploy: (id: number, order: { workflow: number; ref: string; values: OrderValues }) => call(`/api/repos/${id}/deploy`, order),
+  deploy: (id: number, order: { workflow: number; ref: string; values: OrderValues }) => call<{ key: string }>(`/api/repos/${id}/deploy`, order),
+  runLog: (id: number, run: string) => call<RunLog>(`/api/repos/${id}/log?run=${encodeURIComponent(run)}`),
+  stepLog: (id: number, job: number, step: number) => call<{ log: StepLog | null }>(`/api/repos/${id}/log?job=${job}&step=${step}`).then((r) => r.log),
   rerun: (id: number, key: string) => call(`/api/repos/${id}/rerun`, { key }),
   remove: (id: number) => call(`/api/repos/${id}/remove`, {}),
   /** Without a card number: an empty draft. */

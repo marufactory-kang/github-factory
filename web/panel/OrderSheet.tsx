@@ -42,7 +42,7 @@ const Field = ({ i, value, set }: { i: OrderInput; value: string; set: (v: strin
     : i.type === 'choice' && i.options.length <= 4 ? <Radios label={i.label} name={`in-${i.key}`} options={i.options.map((o) => ({ value: o, text: o }))} value={value} pick={set} />
     : <label className="label">{i.label}{i.type === 'choice' ? <select value={value} onChange={(e) => set(e.target.value)}>{i.options.map((o) => <option key={o}>{o}</option>)}</select> : <input type="text" value={value} required={i.required} autoComplete="off" onChange={(e) => set(e.target.value)} />}</label>;
 
-export const OrderSheet = ({ repo, by, close }: { repo: Repo; by: string; close: () => void }) => {
+export const OrderSheet = ({ repo, by, close, sent }: { repo: Repo; by: string; close: () => void; /** The deploy has started; empty when GitHub did not say which run it is. */ sent: (key: string) => void }) => {
   const [form, setForm] = useState<OrderForm | null>(null), [wfId, setWf] = useState(0), [values, setValues] = useState<OrderValues>({}), [ask, setAsk] = useState(false), [busy, setBusy] = useState<'' | 'form' | 'send'>('form'), [error, setError] = useState<Text>('');
   const head = useRef<HTMLHeadingElement>(null), alive = useRef(true);
   const load = async (ref?: string) => {
@@ -63,7 +63,7 @@ export const OrderSheet = ({ repo, by, close }: { repo: Repo; by: string; close:
   const wf = form?.workflows.find((w) => w.id === wfId), plan = wf && form ? planOf(wf, values, form) : [], target = wf ? targetOf(wf, values) : '', empty = isEmptyPlan(plan), prod = isProd(target);
   const send = async () => {
     setBusy('send'); setError('');
-    try { await api.deploy(repo.id, { workflow: wfId, ref: form!.ref, values }); if (alive.current) close(); } catch (e) { if (alive.current) { setError(messageOf(e)); setBusy(''); } }
+    try { const { key } = await api.deploy(repo.id, { workflow: wfId, ref: form!.ref, values }); if (alive.current) sent(key); } catch (e) { if (alive.current) { setError(messageOf(e)); setBusy(''); } }
   };
   const submit = (e: FormEvent) => { e.preventDefault(); if (!wf || empty || busy) return; if (prod) { setError(''); setAsk(true); } else void send(); };
   const back = () => { setAsk(false); setError(''); }, onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && busy !== 'send') (ask ? back : close)(); };

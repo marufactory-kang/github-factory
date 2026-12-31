@@ -59,7 +59,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     res.setHeader('set-cookie', cookie('factory', '', 0));
     return json(res, 200, {});
   }
-  const s = await signedIn(req, res), repo = /^\/api\/repos\/(\d+)\/(form|deploy|rerun|remove|card|issue)$/.exec(path);
+  const s = await signedIn(req, res), repo = /^\/api\/repos\/(\d+)\/(form|deploy|rerun|remove|card|issue|log)$/.exec(path);
   if (req.method === 'GET' && path === '/api/me') return json(res, 200, { login: s.login });
   if (req.method === 'POST' && path === '/api/ping') return json(res, 200, {});
   if (req.method === 'GET' && path === '/api/live') {
@@ -83,8 +83,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     if (req.method === 'GET' && repo[2] === 'form') return json(res, 200, await factory.form(s, id, url.searchParams.get('ref') ?? undefined));
     if (req.method === 'POST' && repo[2] === 'deploy') {
       const b = await bodyOf(req), given = b.values && typeof b.values === 'object' ? Object.entries(b.values) : [];
-      await factory.deploy(s, id, { workflow: Number(b.workflow), ref: String(b.ref ?? ''), values: Object.fromEntries(given.map(([k, v]) => [k, String(v)])) });
-      return json(res, 200, {});
+      return json(res, 200, await factory.deploy(s, id, { workflow: Number(b.workflow), ref: String(b.ref ?? ''), values: Object.fromEntries(given.map(([k, v]) => [k, String(v)])) }));
+    }
+    if (req.method === 'GET' && repo[2] === 'log') {
+      const q = url.searchParams;
+      return json(res, 200, q.has('step') ? await factory.stepLog(s, id, Number(q.get('job')), Number(q.get('step'))) : await factory.runLog(s, id, q.get('run') ?? ''));
     }
     if (req.method === 'GET' && repo[2] === 'card') return json(res, 200, await factory.card(s, id, url.searchParams.get('key')));
     if (req.method === 'POST' && repo[2] === 'issue') {

@@ -1,9 +1,10 @@
 // Watches one repository on GitHub, with the token of someone who is signed in and an admin of it.
 import { config } from './config.ts';
-import type { Pull, Repo, Run, RunState, StepState } from '../shared/types.ts';
+import type { Pull, Repo, Run, RunLog, RunState, StepLog, StepState } from '../shared/types.ts';
 import { targetInput } from '../shared/order.ts';
 import { words, type Words } from '../shared/text.ts';
-import { gh, GitHubError } from './github.ts';
+import { gh, ghLog, GitHubError } from './github.ts';
+import { readable, stepState } from './log.ts';
 import { judge, type Review } from './pulls.ts';
 import type { Session } from './session.ts';
 import { store, type SavedRepo } from './store.ts';
@@ -173,6 +174,17 @@ export class Watch {
       if (!active(r.state) && (!old || again || active(old.state))) say(this.ended(r), r.state !== 'ok');
     }
     for (const n of b.issues) if (n > Math.max(0, ...a.issues) && !a.issues.includes(n)) say(words(`Issue #${n} received`, `이슈 #${n} 접수`));
+  }
+
+  // ---- the log of one run. GitHub hands out what a step wrote once that step has ended, also while the run goes on.
+  async log(s: Session, run: string): Promise<RunLog> {
+    const r = await gh<ApiRun>(s, `${this.path}/actions/runs/${run}`); // first the run, then its jobs: a finished run then never shows unfinished steps
+    const { jobs } = await gh<{ jobs: { id: number; name: string; steps?: { number: number; name: string; status: string; conclusion: string | null; started_at?: string | null; completed_at?: string | null }[] }[] }>(s, `${this.path}/actions/runs/${run}/jobs?per_page=100`);
+    return { state: stateOf(r), url: r.html_url, now: new Date().toISOString(), jobs: jobs.map((j) => ({ id: j.id, name: j.name, steps: (j.steps ?? []).map((x) => ({ n: x.number, name: x.name, state: stepState(x), from: x.started_at ?? null, to: x.completed_at ?? null })) })) };
+  }
+  async stepLog(s: Session, job: number, step: number): Promise<StepLog | null> {
+    const got = await ghLog(s, `${this.path}/actions/jobs/${job}/steps/${step}/logs`);
+    return got && readable(got.text, got.cut);
   }
 
   /** GitHub run ids behind something the page calls failed. */

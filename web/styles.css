@@ -206,6 +206,29 @@ textarea { min-height: 160px; padding: 10px 12px !important; line-height: 23px; 
 .steps :is(.later, .skip) { color: #5d6467; font-weight: 400; }
 .steps :is(.later, .skip) > :first-child { border-color: #8d918e; background: #fff; }
 
+.run .steps li { min-height: 32px; }
+.run .steps li > :last-child { flex: 1 0 auto; font-variant-numeric: tabular-nums; }
+.run .steps button { padding: 5px 0; border: 0; background: transparent; font-weight: inherit; text-align: left; overflow-wrap: anywhere; }
+.run .steps button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.steps .failed { color: var(--red); }
+.steps .failed > :first-child { border-color: var(--red); background: var(--red); }
+.sheet .passed { margin-top: -10px; }
+.console { position: relative; max-height: clamp(260px, 44vh, 560px); overflow-y: auto; border-radius: 4px; background: var(--ink); color: #dfe2e0; font: 12px/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overscroll-behavior: contain; }
+.console h4 { position: sticky; top: 0; display: flex; justify-content: space-between; gap: 12px; margin: 0; padding: 7px 12px; background: #343a3f; color: #fff; font: 600 13px/19px 'IBM Plex Sans KR', 'Apple SD Gothic Neo', sans-serif; }
+.console h4 > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.console h4 > :last-child { flex: none; font-weight: 400; font-variant-numeric: tabular-nums; }
+.console h4.bad { background: var(--red); color: #fff !important; }
+.console pre { margin: 0; padding: 8px 12px 12px; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
+.console p { padding: 8px 12px; color: #b4babd; font: 13px/19px 'IBM Plex Sans KR', 'Apple SD Gothic Neo', sans-serif; }
+.console .cmd { color: #f2d391; }
+.console .warn { padding: 0; border: 0; background: none; color: #f2c14e; font: inherit; }
+.console .bad { color: #ff9d92 !important; }
+.sheet .widen { display: none; }
+@media (min-width: 1240px) {
+  .sheet .widen { display: block; align-self: flex-start; margin: -12px 0; }
+  .panel.wide { flex-basis: min(660px, calc(100vw - 740px)); }
+}
+
 .label { display: block; font-size: 14px; line-height: 20px; color: var(--soft); }
 .refs { position: relative; }
 .picker { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 46px; margin-top: 6px; padding: 0 14px; border: 1px solid var(--line); border-radius: 4px; background: #fff; font-size: 16px; text-align: left; }

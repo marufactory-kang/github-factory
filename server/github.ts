@@ -35,6 +35,17 @@ export const gh = async <T>(s: Pick<Session, 'login' | 'token'>, path: string, i
   if (read && tag) { cache.delete(key); cache.set(key, { tag, body }); if (cache.size > KEEP) cache.delete(cache.keys().next().value!); }
   return body as T;
 };
+/** The end of a log, at most `keep` characters of it, or null when GitHub has none (yet). Logs are not kept in memory. */
+export const ghLog = async (s: Pick<Session, 'token'>, path: string, keep = 400_000): Promise<{ text: string; cut: boolean } | null> => {
+  // GitHub answers with a link to its file store. fetch follows it and leaves the token behind, as that is another host.
+  const res = await fetch(config.apiUrl + path, { signal: AbortSignal.timeout(30_000), headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${s.token}`, 'user-agent': 'github-factory', 'x-github-api-version': '2026-03-10' } });
+  if (res.status === 404 || res.status === 410) { await res.body?.cancel(); return null; }
+  if (!res.ok) { const said = (await res.json().catch(() => null)) as { message?: string } | null; throw new GitHubError(res.status, said?.message ?? res.statusText); }
+  let text = '', cut = false;
+  const read = new TextDecoder();
+  for await (const part of res.body ?? []) { text += read.decode(part, { stream: true }); if (text.length > 2 * keep) { text = text.slice(-keep); cut = true; } }
+  return text.length > keep ? { text: text.slice(-keep), cut: true } : { text, cut };
+};
 export const forget = (login: string) => { for (const k of cache.keys()) if (k.startsWith(`${login} `)) cache.delete(k); };
 
 interface TokenAnswer { access_token?: string; refresh_token?: string; expires_in?: number; error?: string }

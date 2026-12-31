@@ -1,5 +1,5 @@
 // Everyone who has the page open, the repositories being watched, and what each person may see of them.
-import type { IssueDraft, LogLine, OrderForm, Person, Snapshot } from '../shared/types.ts';
+import type { IssueDraft, LogLine, OrderForm, Person, RunLog, Snapshot, StepLog } from '../shared/types.ts';
 import { isEmptyPlan, isLinkOnly, planOf, targetOf } from '../shared/order.ts';
 import { words, type Text, type Words } from '../shared/text.ts';
 import { config } from './config.ts';
@@ -184,7 +184,7 @@ export const factory = {
       return { ...f, branches: branches.map((b) => b.name), tags: tags.map((t) => t.name) };
     } catch (e) { return refused(e, {}); }
   },
-  async deploy(s: Session, id: number, order: { workflow: number; ref: string; values: Record<string, string> }) {
+  async deploy(s: Session, id: number, order: { workflow: number; ref: string; values: Record<string, string> }): Promise<{ key: string }> {
     const w = await this.allowed(s, id), form = await this.form(s, id, order.ref), wf = form.workflows.find((x) => x.id === order.workflow);
     if (!wf) throw new Refusal(400, words('This branch has no workflow that can be started by hand.', '이 브랜치에는 직접 실행할 수 있는 워크플로가 없습니다.'));
     const values: Record<string, string> = {};
@@ -202,6 +202,19 @@ export const factory = {
     if (got?.workflow_run_id) store.addOrder({ run: got.workflow_run_id, target, linkOnly: isLinkOnly(plan) });
     note(s.login, id, target ? words(`${target} deploy requested`, `${target} 배포 요청`) : words('Deploy requested', '배포 요청'));
     [500, 2500, 5000].forEach((ms) => setTimeout(() => w.poke(), ms).unref());
+    return { key: got?.workflow_run_id ? `deploy:${got.workflow_run_id}` : '' };
+  },
+  /** How far a deploy is, step by step. */
+  async runLog(s: Session, id: number, key: string): Promise<RunLog> {
+    const w = await this.allowed(s, id), run = /^deploy:(\d{1,20})$/.exec(key)?.[1];
+    if (!run) throw new Refusal(400, words('There is no log for this.', '로그가 없는 항목입니다.'));
+    return w.log(s, run).catch((e: unknown) => refused(e, { 404: words('This deploy is no longer on GitHub.', 'GitHub에 이 배포가 없습니다.') }));
+  },
+  /** What one step wrote, or null when GitHub has nothing for it (yet). */
+  async stepLog(s: Session, id: number, job: number, step: number): Promise<{ log: StepLog | null }> {
+    const w = await this.allowed(s, id);
+    if (!Number.isSafeInteger(job) || !Number.isSafeInteger(step) || job < 1 || step < 1) throw new Refusal(400, words('There is no log for this.', '로그가 없는 항목입니다.'));
+    return { log: await w.stepLog(s, job, step).catch((e: unknown) => refused(e, {})) };
   },
   async rerun(s: Session, id: number, key: string) {
     const w = await this.allowed(s, id), ids = w.failedRuns(key);
