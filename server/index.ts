@@ -59,7 +59,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     res.setHeader('set-cookie', cookie('factory', '', 0));
     return json(res, 200, {});
   }
-  const s = await signedIn(req, res), repo = /^\/api\/repos\/(\d+)\/(form|deploy|rerun|remove)$/.exec(path);
+  const s = await signedIn(req, res), repo = /^\/api\/repos\/(\d+)\/(form|deploy|rerun|remove|card|issue)$/.exec(path);
   if (req.method === 'GET' && path === '/api/me') return json(res, 200, { login: s.login });
   if (req.method === 'POST' && path === '/api/ping') return json(res, 200, {});
   if (req.method === 'GET' && path === '/api/live') {
@@ -85,6 +85,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
       const b = await bodyOf(req), given = b.values && typeof b.values === 'object' ? Object.entries(b.values) : [];
       await factory.deploy(s, id, { workflow: Number(b.workflow), ref: String(b.ref ?? ''), values: Object.fromEntries(given.map(([k, v]) => [k, String(v)])) });
       return json(res, 200, {});
+    }
+    if (req.method === 'GET' && repo[2] === 'card') return json(res, 200, await factory.card(s, id, url.searchParams.get('key') ?? ''));
+    if (req.method === 'POST' && repo[2] === 'issue') {
+      const b = await bodyOf(req);
+      return json(res, 200, await factory.issue(s, id, { key: String(b.key ?? ''), title: String(b.title ?? ''), body: String(b.body ?? ''), known: Array.isArray(b.known) ? b.known.map(Number) : [] }));
     }
     if (req.method === 'POST' && repo[2] === 'remove') { await factory.remove(s, id); return json(res, 200, {}); }
     if (req.method === 'POST' && repo[2] === 'rerun') { await factory.rerun(s, id, String((await bodyOf(req)).key ?? '')); return json(res, 200, {}); }

@@ -52,17 +52,28 @@ jobs:
 `;
 interface Pr { number: number; title: string; from: string; author: string; sha: string; updated: number; reviews: { user: { login: string }; state: string; commit_id: string }[]; merged: boolean; open: boolean }
 interface Job { id: number; wf: 'deploy' | 'ci'; event: string; branch: string; sha: string; actor: string; attempt: number; from: number; fail: boolean; created: number; title: string; steps: { name: string; ms: number; skip?: boolean }[] }
-interface Repo { id: number; name: string; ci: boolean; build: boolean; admins: string[]; prs: Pr[]; jobs: Job[]; issues: number[]; next: number }
+interface Repo { id: number; name: string; ci: boolean; build: boolean; admins: string[]; prs: Pr[]; jobs: Job[]; issues: number[]; written: Map<number, { title: string; body: string }>; next: number }
 
 const OWNER = 'octo-org', iso = (ms: number) => new Date(ms).toISOString(), hash = (s: string) => createHash('sha1').update(s).digest('hex');
 const TITLES = [['Reorder the caption list', 'feature/caption-order'], ['Keyboard control for the speed menu', 'feature/speed-menu-keys'], ['Retry when the connection drops', 'feature/reconnect'], ['Remove unused styles', 'chore/unused-css'], ['Fix the vanishing full screen button', 'fix/fullscreen-button']];
+
+const p = (...content: unknown[]) => ({ type: 'paragraph', content }), txt = (text: string, ...marks: string[]) => ({ type: 'text', text, marks: marks.map((type) => ({ type })) }), li = (...content: unknown[]) => ({ type: 'listItem', content });
+const CARDS: Record<string, unknown> = {
+  'DEMO-12': { summary: 'Captions disappear after switching to full screen', description: { type: 'doc', version: 1, content: [
+    p(txt('Reported by '), { type: 'mention', attrs: { text: '@Mona' } }, txt('. Captions are gone after '), txt('entering full screen', 'strong'), txt(' while the '), txt('<track>', 'code'), txt(' element is still there.')),
+    { type: 'heading', attrs: { level: 3 }, content: [txt('Steps')] },
+    { type: 'orderedList', content: [li(p(txt('Play a video with captions'))), li(p(txt('Press the full screen button')), { type: 'bulletList', content: [li(p(txt('also with the F key')))] })] },
+    { type: 'mediaSingle', content: [{ type: 'media', attrs: { type: 'file', alt: 'captions.png' } }] },
+  ] } },
+  'DEMO-7': { summary: 'Update the player icon', description: null },
+};
 
 export const startMock = (port: number, speed = 1) => {
   let runId = 9000, shas = 0;
   const base = `http://127.0.0.1:${port}`, sha = () => hash(`c${++shas}`), codes = new Map<string, { login: string; challenge: string }>();
   const all = ['octocat', 'hubot', 'monalisa'];
   const repos: Repo[] = [['video-player', false, true, all], ['video-player-next', false, true, all], ['player-sdk', false, true, ['octocat', 'hubot']], ['player-controller', true, false, ['octocat', 'hubot']], ['read-only', false, true, []]]
-    .map(([name, ci, build, admins], i) => ({ id: 501 + i, name: name as string, ci: ci as boolean, build: build as boolean, admins: admins as string[], prs: [], jobs: [], issues: [], next: 57 + i * 20 }));
+    .map(([name, ci, build, admins], i) => ({ id: 501 + i, name: name as string, ci: ci as boolean, build: build as boolean, admins: admins as string[], prs: [], jobs: [], issues: [], written: new Map(), next: 57 + i * 20 }));
 
   const deploySteps = (r: Repo, release: boolean, latest: boolean) => [
     { name: 'Run actions/checkout@v5', ms: 3000 }, ...(r.build ? [{ name: 'Build', ms: 5000, skip: !release }, { name: 'Upload artifact', ms: 3000, skip: !release }] : []),
@@ -146,6 +157,14 @@ export const startMock = (port: number, speed = 1) => {
       return send(200, got && createHash('sha256').update(b.code_verifier).digest('base64url') === got.challenge ? { access_token: `demo-${got.login}` } : { error: 'bad_verification_code' });
     }
     if (path === '/demo' && req.method === 'POST') { act(body() as any); return send(200, {}); }
+    const card = /^\/rest\/api\/3\/issue\/([A-Z]+-\d+)$/.exec(path); // the stand-in for Jira
+    if (card) {
+      if (req.headers.authorization !== `Basic ${Buffer.from('demo@example.com:demo').toString('base64')}`) return send(401, {});
+      return CARDS[card[1]!] ? send(200, { key: card[1], fields: CARDS[card[1]!] }) : send(404, { errorMessages: ['Issue does not exist or you do not have permission to see it.'] });
+    }
+    if (path.startsWith('/browse/')) return page(path.slice(8), '<p>For real, the card opens in Jira.</p>');
+    const seen = /^\/web\/([\w-]+)\/issues\/(\d+)$/.exec(path);
+    if (seen) return page(`${seen[1]} #${seen[2]}`, '<p>For real, the issue opens on GitHub.</p>');
     const web = /^\/web\/([\w-]+)\/pull\/(\d+)$/.exec(path);
     if (web) {
       const r = repos.find((x) => x.name === web[1]), p = r?.prs.find((x) => x.number === Number(web[2]));
@@ -155,14 +174,17 @@ export const startMock = (port: number, speed = 1) => {
     }
     if (!me) return send(401, { message: 'Bad credentials' });
     if (path === '/user') return send(200, { login: me });
+    const about = (x: Repo, number: number) => ({ number, title: `Issue ${number}`, body: '', ...x.written.get(number), html_url: `${base}/web/${x.name}/issues/${number}` });
+    if (path === '/search/issues') return send(200, { items: repos.filter((x) => url.searchParams.get('q')!.includes(`repo:${OWNER}/${x.name} `)).flatMap((x) => [...x.written.keys()].map((n) => about(x, n))) });
     const m = /^\/repos\/([\w-]+)\/([\w-]+)(\/.*)?$/.exec(path), r = m && m[1] === OWNER ? repos.find((x) => x.name === m[2]) : undefined, rest = m?.[3] ?? '';
     if (!r) return send(404, { message: 'Not Found' });
-    if (!rest) return send(200, { id: r.id, full_name: `${OWNER}/${r.name}`, default_branch: 'develop', permissions: { admin: r.admins.includes(me) } });
+    if (!rest) return send(200, { id: r.id, full_name: `${OWNER}/${r.name}`, default_branch: 'develop', private: r.id !== 501, has_issues: true, permissions: { admin: r.admins.includes(me) } });
     if (rest === '/actions/workflows') return send(200, { workflows: [{ id: r.id * 10, path: '.github/workflows/deploy.yml', state: 'active' }, ...(r.ci ? [{ id: r.id * 10 + 1, path: '.github/workflows/ci.yml', state: 'active' }] : [])] });
     if (rest.startsWith('/contents/')) return send(200, rest.endsWith('ci.yml') ? TESTS : DEPLOY(r.build), 'text/plain');
     if (rest === '/branches') return send(200, ['develop', 'main', 'pre-release/2.1.2'].map((name) => ({ name })));
     if (rest === '/tags') return send(200, ['v2.1.1', 'v2.1.0'].map((name) => ({ name })));
-    if (rest === '/issues') return send(200, r.issues.map((number) => ({ number })));
+    if (rest === '/issues' && req.method === 'POST') { const b = body(), number = ++r.next; r.issues.unshift(number); r.written.set(number, { title: b.title, body: b.body }); return send(201, about(r, number)); }
+    if (rest === '/issues') return send(200, r.issues.map((number) => about(r, number)));
     const view = (p: Pr) => ({ number: p.number, title: p.title, html_url: `${base}/web/${r.name}/pull/${p.number}`, draft: false, updated_at: iso(p.updated), merged_at: p.merged ? iso(p.updated) : null, user: { login: p.author }, head: { ref: p.from, sha: p.sha }, base: { ref: 'develop' } });
     if (rest === '/pulls') return send(200, r.prs.filter((p) => p.open).map(view));
     const pr = /^\/pulls\/(\d+)(\/reviews)?$/.exec(rest), p = pr && r.prs.find((x) => x.number === Number(pr[1]));

@@ -75,6 +75,21 @@ export interface Snapshot {
   repos: Repo[];
   log: LogLine[];
   demo: boolean;
+  /** Cards can be read from Jira. */
+  jira: boolean;
+}
+
+// ---- issues from Jira cards
+
+/** A card written out as an issue that does not exist yet. */
+export interface IssueDraft {
+  key: string;
+  title: string;
+  body: string;
+  /** Anyone can read the repository. */
+  open: boolean;
+  /** Issues made from this card before. */
+  same: { n: number; url: string }[];
 }
 
 // ---- order sheet

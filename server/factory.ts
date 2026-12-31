@@ -1,9 +1,10 @@
 // Everyone who has the page open, the repositories being watched, and what each person may see of them.
-import type { LogLine, OrderForm, Person, Snapshot } from '../shared/types.ts';
+import type { IssueDraft, LogLine, OrderForm, Person, Snapshot } from '../shared/types.ts';
 import { isEmptyPlan, isLinkOnly, planOf, targetOf } from '../shared/order.ts';
 import { words, type Text, type Words } from '../shared/text.ts';
 import { config } from './config.ts';
 import { forget, gh, GitHubError } from './github.ts';
+import { JiraError, readCard } from './jira.ts';
 import { endSession, isLive, type Session } from './session.ts';
 import { MAX_REPOS, store } from './store.ts';
 import { Watch } from './watch.ts';
@@ -42,7 +43,7 @@ const watch = (id: number) => {
 
 const people = (): Person[] => [...guests].map(([login, g]) => ({ login, seat: g.seat, say: g.say }));
 const snapshot = (login: string, g: Guest): Snapshot => ({
-  me: login, demo: config.demo,
+  me: login, demo: config.demo, jira: !!config.jira,
   // What someone does in a repository the reader cannot see stays hidden; only their presence shows.
   people: people().map((p) => ({ ...p, say: p.login === login || sharedSay(p.login, g) ? p.say : '' })),
   repos: store.repos().filter((r) => g.admin.has(r.id)).map((r) => watch(r.id).view),
@@ -70,6 +71,19 @@ const isAdmin = async (s: Session, full: string) => {
     throw e;
   }
 };
+/** Issues that came from a card: its number stands in the title, or in the line this page puts under the text. */
+interface ApiIssue { number: number; title: string; body: string | null; html_url: string; pull_request?: unknown }
+const madeFrom = async (s: Session, full: string, key: string) => {
+  const own = new RegExp(`(?<![\\w-])${key}(?![\\w-])`, 'i'), below = `Jira: [${key}](`;
+  // The search knows old issues but takes a while to learn of new ones; the list has those.
+  const [recent, found] = await Promise.all([
+    gh<ApiIssue[]>(s, `/repos/${full}/issues?state=all&sort=created&direction=desc&per_page=50`),
+    gh<{ items: ApiIssue[] }>(s, `/search/issues?per_page=20&q=${encodeURIComponent(`repo:${full} is:issue "${key}"`)}`).then((r) => r.items, () => []),
+  ]);
+  const all = new Map([...found, ...recent].filter((i) => !i.pull_request && (own.test(i.title) || i.body?.includes(below))).map((i) => [i.number, { n: i.number, url: i.html_url }]));
+  return [...all.values()].sort((a, b) => b.n - a.n);
+};
+const NO_ISSUES = words('Issues are turned off for this repository on GitHub.', 'GitHub에서 이 저장소의 이슈 기능이 꺼져 있습니다.');
 const recheck = async (login: string, g: Guest) => {
   g.checkedAt = Date.now();
   const asked = g.session;
@@ -195,6 +209,30 @@ export const factory = {
     for (const run of ids) await gh(s, `${w.path}/actions/runs/${run}/rerun-failed-jobs`, { method: 'POST' }).catch((e: unknown) => refused(e, {}));
     note(s.login, id, words('Rerun requested', '다시 실행 요청'));
     [500, 2500, 5000].forEach((ms) => setTimeout(() => w.poke(), ms).unref());
+  },
+  /** Reads a Jira card and writes it out as an issue, for the reader to check. */
+  async card(s: Session, id: number, typed: string): Promise<IssueDraft> {
+    const w = await this.allowed(s, id), card = await readCard(typed).catch((e: unknown) => { throw e instanceof JiraError ? new Refusal(400, e.words) : e; });
+    try {
+      const repo = await gh<{ full_name: string; private: boolean; has_issues: boolean }>(s, w.path);
+      if (!repo.has_issues) throw new Refusal(400, NO_ISSUES);
+      return { key: card.key, title: `[${card.key}] ${card.summary}`.slice(0, 256), body: `${card.body.slice(0, 60_000)}${card.body ? '\n\n---\n' : ''}Jira: [${card.key}](${card.url})`, open: !repo.private, same: await madeFrom(s, repo.full_name, card.key) };
+    } catch (e) { return refused(e, {}); }
+  },
+  /** Creates the issue as the person who asked. `known` are the issues of this card they were told about. */
+  async issue(s: Session, id: number, order: { key: string; title: string; body: string; known: number[] }) {
+    const w = await this.allowed(s, id), title = order.title.trim();
+    if (!/^[A-Z][A-Z\d_]*-\d+$/.test(order.key)) throw new Refusal(400, words('Read the card again.', '카드를 다시 불러와 주세요.'));
+    if (!title) throw new Refusal(400, words('Enter a title.', '제목을 입력해 주세요.'));
+    if (title.length > 256 || order.body.length > 65_536) throw new Refusal(400, words('The text is too long for GitHub. Shorten it.', 'GitHub에 올리기에 너무 깁니다. 내용을 줄여 주세요.'));
+    try {
+      const other = (await madeFrom(s, w.path.slice('/repos/'.length), order.key)).find((i) => !order.known.includes(i.n));
+      if (other) throw new Refusal(409, words(`Issue #${other.n} was just made from this card. Read the card again to check.`, `이 카드로 만든 이슈가 방금 생겼습니다(#${other.n}). 카드를 다시 불러와 확인해 주세요.`));
+      const made = await gh<{ number: number; html_url: string }>(s, `${w.path}/issues`, { method: 'POST', body: { title, body: order.body } });
+      note(s.login, id, words(`Issue #${made.number} created`, `이슈 #${made.number} 생성`));
+      [300, 2500, 6000].forEach((ms) => setTimeout(() => w.poke(), ms).unref());
+      return { n: made.number, url: made.html_url };
+    } catch (e) { return refused(e, { 403: words('GitHub refused to create it. Check your access to the repository.', 'GitHub가 이슈 생성을 거절했습니다. 저장소 권한을 확인해 주세요.'), 410: NO_ISSUES }); }
   },
   /** Demo only: look right away instead of waiting for the next round. */
   pokeAll() { watches.forEach((w) => w.poke()); },

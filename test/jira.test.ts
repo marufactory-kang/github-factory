@@ -1,0 +1,32 @@
+import { expect, test } from 'vitest';
+import { markdown, type Adf } from '../server/adf.ts';
+
+Object.assign(process.env, { GITHUB_CLIENT_ID: 'x', GITHUB_CLIENT_SECRET: 'x', SESSION_SECRET: 'x'.repeat(40) });
+const { keyIn } = await import('../server/jira.ts');
+
+const txt = (text: string, ...marks: (string | [string, Record<string, unknown>])[]): Adf => ({ type: 'text', text, marks: marks.map((m) => (typeof m === 'string' ? { type: m } : { type: m[0], attrs: m[1] })) });
+const p = (...content: Adf[]): Adf => ({ type: 'paragraph', content }), li = (...content: Adf[]): Adf => ({ type: 'listItem', content }), md = (...content: Adf[]) => markdown({ type: 'doc', content });
+
+test('a card number is found in what people type', () => {
+  expect([' abc-12 ', 'https://x.atlassian.net/browse/ABC-12?focused=1', 'https://x.atlassian.net/jira/boards/1?selectedIssue=ABC-12', '12', 'ABC', 'ABC-12/../../x', ''].map((s) => keyIn(s, []))).toEqual(['ABC-12', 'ABC-12', 'ABC-12', '', '', 'ABC-12', '']);
+  expect([keyIn('12', ['ABC']), keyIn('12', ['ABC', 'XYZ'])]).toEqual(['ABC-12', '']);
+});
+test('text keeps its marks, and spaces stay outside of them', () => {
+  expect(md(p(txt('a '), txt('b ', 'strong'), txt('c', 'em', 'strong'), txt('x`y', 'code'), txt(' z', 'strike')))).toBe('a **b** _**c**_``x`y`` ~~z~~');
+  expect(md(p(txt('docs', ['link', { href: 'https://a.b/c(d)' }]), txt(' bad', ['link', { href: 'javascript:alert(1)' }])))).toBe('[docs](https://a.b/c%28d%29) bad');
+});
+test('nobody on GitHub is called by name, and tags stay readable', () => {
+  expect(md(p({ type: 'mention', attrs: { text: '@Mona' } }, txt(' and @octocat, a@b.c, <video> '), txt('@types/node <a>', 'code')))).toBe('Mona and @\u200boctocat, a@b.c, \\<video> `@types/node <a>`');
+});
+test('lists nest, and code, quotes and tables keep their shape', () => {
+  expect(md({ type: 'orderedList', content: [li(p(txt('one'))), li(p(txt('two')), { type: 'bulletList', content: [li(p(txt('deep')))] })] })).toBe('1. one\n2. two\n   - deep');
+  expect(md({ type: 'taskList', content: [{ type: 'taskItem', attrs: { state: 'DONE' }, content: [txt('a')] }, { type: 'taskItem', attrs: { state: 'TODO' }, content: [txt('b')] }] })).toBe('- [x] a\n- [ ] b');
+  expect(md({ type: 'codeBlock', attrs: { language: 'js' }, content: [txt('a < b\n```')] })).toBe('````js\na < b\n```\n````');
+  expect(md({ type: 'panel', content: [p(txt('x')), p(txt('y'))] })).toBe('> x\n>\n> y');
+  const row = (...c: string[]): Adf => ({ type: 'tableRow', content: c.map((s) => ({ type: 'tableCell', content: [p(txt(s))] })) });
+  expect(md({ type: 'table', content: [row('h', 'i'), row('a|b')] })).toBe('| h | i |\n| --- | --- |\n| a\\|b |  |');
+});
+test('attachments are named, unknown parts keep their text, and an empty card is empty', () => {
+  expect(md({ type: 'mediaSingle', content: [{ type: 'media', attrs: { alt: 'a.png' } }] }, { type: 'somethingNew', content: [p(txt('kept'))] })).toBe('(Jira attachment: a.png)\n\nkept');
+  expect([markdown(null), markdown({ type: 'doc', content: [] })]).toEqual(['', '']);
+});

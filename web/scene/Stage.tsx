@@ -11,9 +11,9 @@ import { Parcel } from './Parcel.tsx';
 const Spot = ({ x, y, z = 0, zi, ms = 0, children }: { x: number; y: number; z?: number; zi: number; ms?: number; children: ReactNode }) => (
   <div className="spot" style={{ zIndex: Math.floor(zi), transform: `translate(${px(x, y)}px, ${py(x, y, z)}px)`, transition: `transform ${Math.round(ms)}ms linear` }}>{children}</div>
 );
-const Figure = ({ m, busy, ring, antic, children }: { m: Mover; busy?: boolean; ring?: boolean; antic?: string; children: ReactNode }) => (
+const Figure = ({ m, busy, ring, antic, pick, children }: { m: Mover; busy?: boolean; ring?: boolean; antic?: string; pick?: () => void; children: ReactNode }) => (
   <Spot x={m.x} y={m.y} z={m.z} zi={m.zi} ms={m.ms}>
-    <svg className={`figure ${m.mode}${busy ? ' busy' : ''}${antic ? ` a-${antic}` : ''}`} width="80" height="80" viewBox="0 0 80 80" aria-hidden="true">
+    <svg className={`figure ${m.mode}${busy ? ' busy' : ''}${antic ? ` a-${antic}` : ''}${pick ? ' can' : ''}`} onClick={pick} width="80" height="80" viewBox="0 0 80 80" aria-hidden="true">
       <g transform="translate(40 70)">
         <ellipse rx="14" ry="7" fill="#23272B" opacity=".2" />
         {ring && <ellipse rx="19" ry="10" fill="none" stroke="#8C7242" strokeWidth="2" />}
@@ -23,7 +23,7 @@ const Figure = ({ m, busy, ring, antic, children }: { m: Mover; busy?: boolean; 
   </Spot>
 );
 
-export const Stage = ({ f, cam, lost, pulls, openPulls }: { f: Factory; cam: ReturnType<Factory['camera']>; lost: boolean; pulls: number; openPulls: () => void }) => {
+export const Stage = ({ f, cam, lost, pulls, openPulls, pick }: { f: Factory; cam: ReturnType<Factory['camera']>; lost: boolean; pulls: number; openPulls: () => void; /** Clicking a robot; the list beside the scene does the same for the keyboard. */ pick?: (repo: number) => void }) => {
   const s = f.snap, inside = !f.gate, count = (kind: string) => f.workers.filter((w) => w.kind === kind).length, people = [f.me, ...f.others].filter((u) => u.seat >= 0 || u === f.me);
   const names = s?.people.map((p) => p.login).sort((a, b) => Number(b === s.me) - Number(a === s.me)) ?? [], sayOf = (login: string) => s?.people.find((p) => p.login === login)?.say ?? '';
   const boxes = f.rack.flatMap((b) => (b ? [b] : [])).concat(f.boxes), seen = [0, 0, 0], head: CSSProperties = f.gate ? { visibility: 'hidden' } : f.fresh ? { animation: 'show .5s ease-out 1.3s both' } : {};
@@ -67,7 +67,7 @@ export const Stage = ({ f, cam, lost, pulls, openPulls }: { f: Factory; cam: Ret
                 </div>
               );
             })}
-            {f.workers.map((w) => { const front = w.face[0] === '+', play = antic(w)?.pose, idle = w.mode === 'idle' && (!play || play === 'nap'); return <Figure key={w.id} m={w} antic={play} ring={f.selected === w.id && inside}><Robot w={{ tone: w.tone[0], dark: w.tone[1], eyes: front && !idle, shut: front && idle, tool: w.tool, sheet: w.paper }} /></Figure>; })}
+            {f.workers.map((w) => { const front = w.face[0] === '+', play = antic(w)?.pose, idle = w.mode === 'idle' && (!play || play === 'nap'); return <Figure key={w.id} m={w} antic={play} ring={f.selected === w.id && inside} pick={pick && (() => pick(w.id))}><Robot w={{ tone: w.tone[0], dark: w.tone[1], eyes: front && !idle, shut: front && idle, tool: w.tool, sheet: w.paper }} /></Figure>; })}
             <div aria-hidden="true" className="veil" style={cam.veil}><Veil light={cam.doorOpen} /></div>
             <div aria-hidden="true" className="spot" style={{ zIndex: cam.doorZ }}><Door open={cam.doorOpen} /></div>
             {people.map((u) => { const look = LOOK[Math.max(0, u.seat) % LOOK.length]!, front = u.face[0] === '+', sit = u.mode === 'sit', play = antic(u)?.pose; return <Figure key={u === f.me ? 'me' : u.login} m={u} antic={play} busy={sit && !!sayOf(u.login)}><Someone w={{ tone: look[0], dark: look[1], hair: look[2], eyes: front, back: !front, legs: !sit, sit, bag: !sit, cup: play === 'sip' }} /></Figure>; })}
