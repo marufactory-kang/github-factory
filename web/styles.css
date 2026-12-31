@@ -155,8 +155,8 @@ button:disabled { cursor: not-allowed; }
 .home .note { margin-top: 8px; }
 .first { margin-top: 14px; }
 .next { margin-top: 8px; }
-.ghost:disabled { border-color: #c5c9c5; color: #6d7478; }
 textarea { min-height: 160px; padding: 10px 12px !important; line-height: 23px; resize: vertical; overflow-wrap: anywhere; }
+.sheet .acts + .link { align-self: flex-start; margin: -8px 0 -12px; }
 .warn { padding: 10px 12px; border-left: 3px solid var(--brass); background: #f5f0e4; font-size: 14px; line-height: 21px; }
 .warn a { margin-right: 6px; color: inherit; font-weight: 600; }
 .repos h3 { margin-bottom: 4px; font-size: 15px; line-height: 22px; font-weight: 600; }

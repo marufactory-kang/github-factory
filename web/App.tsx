@@ -56,7 +56,7 @@ export const App = () => {
         {factory.gate ? (factory.gate === 'wait' ? null : <SignIn gate={factory.gate} trouble={trouble} style={cam.signIn} />)
           : !s ? <p className="hint" role="status">{t('Loading the factory.', '공장 상태를 불러오는 중입니다.')}</p>
           : open?.what === 'order' && chosen ? <OrderSheet key={chosen.id} repo={chosen} by={s.me} close={shut} />
-          : open?.what === 'issue' && chosen ? <IssueSheet key={chosen.id} repo={chosen} by={s.me} close={shut} />
+          : open?.what === 'issue' && chosen ? <IssueSheet key={chosen.id} repo={chosen} by={s.me} jira={s.jira} close={shut} />
           : open?.what === 'remove' && chosen ? <RemoveSheet key={chosen.id} repo={chosen} close={() => setOpen({ what: 'settings' })} />
           : open?.what === 'settings' ? <Settings f={factory} s={s} remove={(repo) => setOpen({ what: 'remove', repo })} close={() => shut('settings')} />
           : open?.what === 'pull' && pulls.length ? <PullSheet list={pulls} at={open} pick={(repo, n) => setOpen({ what: 'pull', repo, n })} close={shut} />

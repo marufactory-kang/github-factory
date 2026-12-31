@@ -22,7 +22,8 @@ export const api = {
   deploy: (id: number, order: { workflow: number; ref: string; values: OrderValues }) => call(`/api/repos/${id}/deploy`, order),
   rerun: (id: number, key: string) => call(`/api/repos/${id}/rerun`, { key }),
   remove: (id: number) => call(`/api/repos/${id}/remove`, {}),
-  card: (id: number, key: string) => call<IssueDraft>(`/api/repos/${id}/card?key=${encodeURIComponent(key)}`),
+  /** Without a card number: an empty draft. */
+  card: (id: number, key?: string) => call<IssueDraft>(`/api/repos/${id}/card${key === undefined ? '' : `?key=${encodeURIComponent(key)}`}`),
   issue: (id: number, order: { key: string; title: string; body: string; known: number[] }) => call<{ n: number; url: string }>(`/api/repos/${id}/issue`, order),
   demo: (type: string, repo: number) => call('/api/demo', { type, repo }),
 };

@@ -64,8 +64,7 @@ export const Home = ({ f, s, heading, stuck, signOut, settings, order, issue, pu
           <h2>{t('Give work', '일 맡기기')}</h2>
           <button type="button" className="go wide" disabled={!sel.canDeploy} onClick={() => order(sel.id)}>{t('Deploy', '')} <strong>{sel.name}</strong> {t('', '배포하기')}</button>
           {sel.ready && !sel.canDeploy && !sel.error && <p className="note">{t('This repository has no workflow that can be started by hand.', '이 저장소에는 직접 실행할 수 있는 워크플로가 없습니다.')}</p>}
-          <button type="button" className="ghost wide next" disabled={!s.jira} onClick={() => issue(sel.id)}>{t('Create an issue', '이슈 생성하기')}</button>
-          {!s.jira && <p className="note">{t('To make issues from Jira cards, fill in the Jira lines of .env and restart the server.', 'Jira 카드로 이슈를 만들려면 .env에 Jira 항목을 채우고 서버를 다시 시작해 주세요.')}</p>}
+          <button type="button" className="ghost wide next" onClick={() => issue(sel.id)}>{t('Create an issue', '이슈 생성하기')}</button>
           {s.demo && <><p className="note">{t('Test events, to see things move', '움직임을 확인하는 테스트 이벤트')}</p><div className="tests">{DEMO.filter(([what]) => tests || (what !== 'push' && what !== 'cifail')).map(([what, label]) => <button key={what} type="button" className="ghost" onClick={() => void api.demo(what, sel.id).catch(() => {})}>{show(label)}</button>)}</div></>}
         </section>
       )}

@@ -18,6 +18,15 @@ test('text keeps its marks, and spaces stay outside of them', () => {
 test('nobody on GitHub is called by name, and tags stay readable', () => {
   expect(md(p({ type: 'mention', attrs: { text: '@Mona' } }, txt(' and @octocat, a@b.c, <video> '), txt('@types/node <a>', 'code')))).toBe('Mona and @\u200boctocat, a@b.c, \\<video> `@types/node <a>`');
 });
+test('a name cannot be slipped in through other parts, and addresses and code stay whole', () => {
+  const part = (type: string, attrs: Record<string, unknown>): Adf => ({ type, attrs }), Z = '\u200b';
+  expect(md(p(part('mention', { text: '@@octocat' }), txt(' '), part('mention', { text: 'x @octocat <b>' })))).toBe(`octocat x @${Z}octocat \\<b>`);
+  expect(md(p(part('emoji', { text: '@octocat' }), txt(' '), part('emoji', { shortName: '<i>' }), txt(' '), part('status', { text: '@octo/team' })))).toBe(`@${Z}octocat \\<i> @${Z}octo/team`);
+  expect(md(p(txt('@'), txt('octocat')))).toBe(`@${Z}octocat`);
+  for (const [given, safe] of [['`@octocat', `\`@${Z}octocat`], ['\\`@octocat`', `\\\`@${Z}octocat\``], ['``@octocat`', `\`\`@${Z}octocat\``], ['`a``@octocat', `\`a\`\`@${Z}octocat`], ['\\@octocat', `\\@${Z}octocat`]] as const) expect(md(p(txt(given)))).toBe(safe); // none of these is code
+  expect(md(p(txt('https://a.b/@octocat and `@types/node`')))).toBe('https://a.b/@octocat and `@types/node`');
+  expect(md({ type: 'blockCard', attrs: { url: 'https://a.b/ @octocat' } }, { type: 'mediaSingle', content: [part('media', { alt: '@octocat.png' })] })).toBe(`https://a.b/%20@octocat\n\n(Jira attachment: @${Z}octocat.png)`);
+});
 test('lists nest, and code, quotes and tables keep their shape', () => {
   expect(md({ type: 'orderedList', content: [li(p(txt('one'))), li(p(txt('two')), { type: 'bulletList', content: [li(p(txt('deep')))] })] })).toBe('1. one\n2. two\n   - deep');
   expect(md({ type: 'taskList', content: [{ type: 'taskItem', attrs: { state: 'DONE' }, content: [txt('a')] }, { type: 'taskItem', attrs: { state: 'TODO' }, content: [txt('b')] }] })).toBe('- [x] a\n- [ ] b');

@@ -79,10 +79,11 @@ export interface Snapshot {
   jira: boolean;
 }
 
-// ---- issues from Jira cards
+// ---- new issues
 
-/** A card written out as an issue that does not exist yet. */
+/** An issue that does not exist yet: a card written out, or empty. */
 export interface IssueDraft {
+  /** Empty when there is no card. */
   key: string;
   title: string;
   body: string;

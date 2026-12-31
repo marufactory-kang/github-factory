@@ -7,7 +7,7 @@ import { startMock } from './github.ts';
 const port = Number(process.env.PORT || 5180), fake = port + 1, speed = Number(process.env.DEMO_SPEED || 1);
 const file = join(mkdtempSync(join(tmpdir(), 'factory-demo-')), 'factory.json');
 writeFileSync(file, JSON.stringify({ repos: ['video-player', 'video-player-next', 'player-sdk', 'player-controller'].map((n, i) => ({ id: 501 + i, full: `octo-org/${n}`, slot: i })), orders: [] }));
-Object.assign(process.env, { FACTORY_DEMO: '1', PORT: String(port), APP_URL: `http://localhost:${port}`, HOST: '127.0.0.1', DATA_FILE: file, GITHUB_CLIENT_ID: 'demo', GITHUB_CLIENT_SECRET: 'demo', SESSION_SECRET: 'demo-only-secret-demo-only-secret-0000', GITHUB_WEB_URL: `http://127.0.0.1:${fake}`, GITHUB_API_URL: `http://127.0.0.1:${fake}`, JIRA_URL: `http://127.0.0.1:${fake}`, JIRA_EMAIL: 'demo@example.com', JIRA_TOKEN: 'demo', JIRA_PROJECTS: 'DEMO' });
+Object.assign(process.env, { FACTORY_DEMO: '1', PORT: String(port), APP_URL: `http://localhost:${port}`, HOST: '127.0.0.1', DATA_FILE: file, GITHUB_CLIENT_ID: 'demo', GITHUB_CLIENT_SECRET: 'demo', SESSION_SECRET: 'demo-only-secret-demo-only-secret-0000', GITHUB_WEB_URL: `http://127.0.0.1:${fake}`, GITHUB_API_URL: `http://127.0.0.1:${fake}`, JIRA_URL: `http://127.0.0.1:${fake}`, JIRA_EMAIL: 'demo@example.com', JIRA_TOKEN: 'demo', JIRA_PROJECTS: 'DEMO', ...(process.env.DEMO_NO_JIRA ? { JIRA_URL: '', JIRA_EMAIL: '', JIRA_TOKEN: '' } : {}) });
 const { act, repos } = await startMock(fake, speed);
 await import('../server/index.ts');
 

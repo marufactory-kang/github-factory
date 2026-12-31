@@ -210,23 +210,24 @@ export const factory = {
     note(s.login, id, words('Rerun requested', '다시 실행 요청'));
     [500, 2500, 5000].forEach((ms) => setTimeout(() => w.poke(), ms).unref());
   },
-  /** Reads a Jira card and writes it out as an issue, for the reader to check. */
-  async card(s: Session, id: number, typed: string): Promise<IssueDraft> {
-    const w = await this.allowed(s, id), card = await readCard(typed).catch((e: unknown) => { throw e instanceof JiraError ? new Refusal(400, e.words) : e; });
+  /** Reads a Jira card and writes it out as an issue, for the reader to check. Without a card the issue starts empty. */
+  async card(s: Session, id: number, typed: string | null): Promise<IssueDraft> {
+    const w = await this.allowed(s, id), card = typed === null ? null : await readCard(typed).catch((e: unknown) => { throw e instanceof JiraError ? new Refusal(400, e.words) : e; });
     try {
       const repo = await gh<{ full_name: string; private: boolean; has_issues: boolean }>(s, w.path);
       if (!repo.has_issues) throw new Refusal(400, NO_ISSUES);
+      if (!card) return { key: '', title: '', body: '', open: !repo.private, same: [] };
       return { key: card.key, title: `[${card.key}] ${card.summary}`.slice(0, 256), body: `${card.body.slice(0, 60_000)}${card.body ? '\n\n---\n' : ''}Jira: [${card.key}](${card.url})`, open: !repo.private, same: await madeFrom(s, repo.full_name, card.key) };
     } catch (e) { return refused(e, {}); }
   },
   /** Creates the issue as the person who asked. `known` are the issues of this card they were told about. */
   async issue(s: Session, id: number, order: { key: string; title: string; body: string; known: number[] }) {
     const w = await this.allowed(s, id), title = order.title.trim();
-    if (!/^[A-Z][A-Z\d_]*-\d+$/.test(order.key)) throw new Refusal(400, words('Read the card again.', '카드를 다시 불러와 주세요.'));
+    if (order.key && !/^[A-Z][A-Z\d_]*-\d+$/.test(order.key)) throw new Refusal(400, words('Read the card again.', '카드를 다시 불러와 주세요.'));
     if (!title) throw new Refusal(400, words('Enter a title.', '제목을 입력해 주세요.'));
     if (title.length > 256 || order.body.length > 65_536) throw new Refusal(400, words('The text is too long for GitHub. Shorten it.', 'GitHub에 올리기에 너무 깁니다. 내용을 줄여 주세요.'));
     try {
-      const other = (await madeFrom(s, w.path.slice('/repos/'.length), order.key)).find((i) => !order.known.includes(i.n));
+      const other = order.key && (await madeFrom(s, w.path.slice('/repos/'.length), order.key)).find((i) => !order.known.includes(i.n));
       if (other) throw new Refusal(409, words(`Issue #${other.n} was just made from this card. Read the card again to check.`, `이 카드로 만든 이슈가 방금 생겼습니다(#${other.n}). 카드를 다시 불러와 확인해 주세요.`));
       const made = await gh<{ number: number; html_url: string }>(s, `${w.path}/issues`, { method: 'POST', body: { title, body: order.body } });
       note(s.login, id, words(`Issue #${made.number} created`, `이슈 #${made.number} 생성`));

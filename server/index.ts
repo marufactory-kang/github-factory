@@ -86,7 +86,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
       await factory.deploy(s, id, { workflow: Number(b.workflow), ref: String(b.ref ?? ''), values: Object.fromEntries(given.map(([k, v]) => [k, String(v)])) });
       return json(res, 200, {});
     }
-    if (req.method === 'GET' && repo[2] === 'card') return json(res, 200, await factory.card(s, id, url.searchParams.get('key') ?? ''));
+    if (req.method === 'GET' && repo[2] === 'card') return json(res, 200, await factory.card(s, id, url.searchParams.get('key')));
     if (req.method === 'POST' && repo[2] === 'issue') {
       const b = await bodyOf(req);
       return json(res, 200, await factory.issue(s, id, { key: String(b.key ?? ''), title: String(b.title ?? ''), body: String(b.body ?? ''), known: Array.isArray(b.known) ? b.known.map(Number) : [] }));
