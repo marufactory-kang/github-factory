@@ -16,10 +16,7 @@ export const line = (pts: Pt[], stroke: string, w = 1, extra: Extra = {}) => <pa
 export const all = (...parts: ReactNode[]) => createElement(Fragment, null, ...parts);
 
 const M = {
-  plaster: ['#F8F8F5', '#E2E3DF', '#CDCFCB'], stone: ['#EDEEEA', '#D5D7D2', '#C1C3BF'], concrete: ['#D3D5D1', '#B4B7B3', '#A1A4A1'],
-  wood: ['#CDBDA8', '#AD9C86', '#988872'], walnut: ['#80685A', '#665145', '#544238'], graphite: ['#51575C', '#363B40', '#292D31'],
-  sofa: ['#66706B', '#525B56', '#434B47'], brass: ['#CDAE74', '#A98C55', '#8C7242'], kraft: ['#CBAA82', '#B08E67', '#977753'], sage: ['#9DB098', '#7B9076', '#647860'], pine: ['#667E69', '#4F6652', '#405442'],
-  paper: ['#FBFBF9', '#E9EAE6', '#D8DAD6'],
+  kraft: ['#CBAA82', '#B08E67', '#977753'], sage: ['#9DB098', '#7B9076', '#647860'], pine: ['#667E69', '#4F6652', '#405442'], paper: ['#FBFBF9', '#E9EAE6', '#D8DAD6'],
 } as const;
 /** A named material, or the colours of the top, the left side and the right side. */
 export type Material = keyof typeof M | readonly [string, string, string];

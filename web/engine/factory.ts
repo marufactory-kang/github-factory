@@ -1,7 +1,7 @@
 // Moves the robots and people. The server says how things stand on GitHub; this walks the floor until the picture agrees.
 import { STATIONS, isProd } from '../../shared/order.ts';
 import type { Pull, PullStatus, Repo, Run, Snapshot, StepState } from '../../shared/types.ts';
-import { AT_WALL, BELT, BESIDE, CI_LAMP, COL, COME, CY, DECK, DESKS, DESK_Y, DOOR, ENTRY, FAR, FIX_BOX, FIX_X, FRONT, GAP, GLASS, HALL, HOME, INNER, IS_X, LANE, MACHINE_LAMP, NEAR, PASS, PR_X, PULL, SPAN, ST, ROOMS, STREET, TABLE, TABLES, WAITS, depth, lane, slot } from './world.ts';
+import { AT_WALL, BELT, BESIDE, CI_LAMP, COL, COME, CY, DECK, DESKS, DESK_Y, DOOR, ENTRY, FAR, FIX_BOX, FIX_X, FRONT, GAP, GLASS, HALL, HOME, INNER, IS_X, LANE, MACHINE_LAMP, NEAR, PASS, PR_X, PULL, SPAN, ST, STEPS, ROOMS, STREET, TABLE, TABLES, WAITS, depth, lane, slot } from './world.ts';
 import { words, type Text, type Words } from '../../shared/text.ts';
 import { ANTIC_MS, DESK_ANTICS, DOCK_ANTICS, type Antic } from './antics.ts';
 import type { ParcelLook } from '../scene/Parcel.tsx';
@@ -24,7 +24,7 @@ interface Paper { repo: number; n: number; col: number; st: PullStatus | 'new'; 
 export type Gate = 'wait' | 'out' | 'check' | 'in' | 'leave' | '';
 type Room = 'st' | 'pr' | 'is' | 'fix';
 
-/** Just inside a room, past the end of its glass wall. */
+/** Just inside a room, past the end of the line beside it. */
 const IN = INNER - 0.05;
 const COLUMN: Record<string, number> = { review: 0, fix: 1, merge: 2 };
 const CHECKS = [words('CI: checking out', 'CI 체크아웃 중'), words('CI: setting up', 'CI 환경 준비하는 중'), words('Installing packages', '의존성 설치하는 중'), words('Running tests', '테스트 돌리는 중')];
@@ -118,7 +118,6 @@ export class Factory {
     const camX = page && !this.close ? start - side - SPAN[0] * near : vw / 2 - side - view.x * near;
     return {
       signIn: { maxWidth: page ? 'none' : 420, transform: `translateX(${r1(page && this.cover ? Math.min(0, start + art + GAP - vw - pad) : 0)}px)`, opacity: this.close ? 0 : 1, transition: this.close ? 'opacity 350ms ease-out' : glide('transform') },
-      ground: { background: off ? '#D9DBD8' : '#F3F3F0', transition: fade ? `background-color ${fade}` : 'none' },
       veil: { opacity: off ? 0 : 1, visibility: off ? ('hidden' as const) : ('visible' as const), transition: fade ? `opacity ${fade}${off ? ', visibility 0s linear 700ms' : ''}` : 'none' },
       stage: { marginTop: !off ? -head : scale > 0.94 ? -166 : -84, transition: glide('margin-top'), overflowX: off && !this.moving ? ('auto' as const) : ('hidden' as const) },
       frame: { width: Math.round(1100 * scale), height: off ? Math.round(880 * scale) : vh, transition: glide('height') },
@@ -333,14 +332,14 @@ export class Factory {
     }
     this.up(); await this.sleep(w.ms);
   }
-  /** To a room or the line, always by way of the hall and the steps. */
+  /** To a room or the line, always by way of the hall and the nearer steps. */
   private async go(w: Worker, x: number, y: number, door = 0, box?: Box) {
     w.tool = false;
-    const low = y > 4.8, wasLow = w.y > 4.8, to = (a: number, b: number, z = DECK) => this.step(w, a, b, z, box);
+    const low = y > 4.8, wasLow = w.y > 4.8, end = low ? x : door, up = STEPS.reduce((a, b) => (Math.abs(a - w.x) + Math.abs(a - end) <= Math.abs(b - w.x) + Math.abs(b - end) ? a : b)), to = (a: number, b: number, z = DECK) => this.step(w, a, b, z, box);
     if (y < 3.1 && w.y < 3.1 && door === w.door) { await to(w.x, Math.min(w.y, y)); await to(x, w.y); await to(x, y); w.zi = depth(x, y); return; }
     if (low && wasLow) return to(x, y, 0);
-    if (wasLow) { await to(w.x, 4.7, 0); await to(w.x, 3.9); await to(w.x, HALL); } else if (w.y < 3.1) { await to(w.door, w.y); if (w.y < IN) await to(w.door, IN); await to(w.door, HALL); } // behind the glass until past its end
-    if (low) { await to(x, HALL); await to(x, 3.9); await to(x, 4.7, 0); await to(x, y, 0); } else { await to(door, HALL); await to(door, IN); await to(door, y); await to(x, y); w.door = door; w.zi = depth(x, y); }
+    if (wasLow) { await to(up, w.y, 0); await to(up, 4.7, 0); await to(up, 3.9); await to(up, HALL); } else if (w.y < 3.1) { await to(w.door, w.y); if (w.y < IN) await to(w.door, IN); await to(w.door, HALL); }
+    if (low) { await to(up, HALL); await to(up, 3.9); await to(up, 4.7, 0); await to(up, y, 0); await to(x, y, 0); } else { await to(door, HALL); await to(door, IN); await to(door, y); await to(x, y); w.door = door; w.zi = depth(x, y); }
   }
 
   // ---- pull requests

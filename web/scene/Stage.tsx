@@ -1,11 +1,11 @@
 // Everything on the left: the heading and the factory with whoever is moving about in it.
 import type { CSSProperties, ReactNode } from 'react';
 import type { Factory, Mover, Walker, Worker } from '../engine/factory.ts';
-import { DESKS, DESK_Y, HOME, LOOK, MACHINE_LAMP, depth, px, py } from '../engine/world.ts';
+import { COL, DESKS, DESK_Y, HOME, LOOK, MACHINE_LAMP, depth, px, py } from '../engine/world.ts';
 import { language, many, show, t } from '../lang.ts';
 import { Chair, Desk, Door, Veil } from './Door.tsx';
 import { Robot, Someone } from './Figures.tsx';
-import { Back, Belt, Lettering, LineLettering, Machines, Tables } from './Floor.tsx';
+import { Back, Belt, Machines, Tables } from './Floor.tsx';
 import { Parcel } from './Parcel.tsx';
 
 const Spot = ({ x, y, z = 0, zi, ms = 0, children }: { x: number; y: number; z?: number; zi: number; ms?: number; children: ReactNode }) => (
@@ -16,7 +16,7 @@ const Figure = ({ m, busy, ring, antic, pick, children }: { m: Mover; busy?: boo
     <svg className={`figure ${m.mode}${busy ? ' busy' : ''}${antic ? ` a-${antic}` : ''}${pick ? ' can' : ''}`} onClick={pick} width="80" height="80" viewBox="0 0 80 80" aria-hidden="true">
       <g transform="translate(40 70)">
         <ellipse rx="14" ry="7" fill="#23272B" opacity=".2" />
-        {ring && <ellipse rx="19" ry="10" fill="none" stroke="#8C7242" strokeWidth="2" />}
+        {ring && <ellipse rx="19" ry="10" fill="none" stroke="#E3AE3C" strokeWidth="2.4" />}
         <g className="all"><g style={{ transform: `scaleX(${m.face === '+x' || m.face === '-y' ? 1 : -1})` }}>{children}</g></g>
       </g>
     </svg>
@@ -31,7 +31,7 @@ export const Stage = ({ f, cam, lost, pulls, openPulls, pick }: { f: Factory; ca
   const antic = (m: Worker | Walker) => (inside && !f.hush && m.antic && f.idling(m) ? m.antic : null);
   const failing = s?.repos.filter((r) => f.workers.find((w) => w.id === r.id)?.failBox || r.pulls.some((p) => p.status === 'cifail')).length ?? 0;
   return (
-    <div className="scene" style={cam.ground}>
+    <div className="scene">
       <header className="head">
         <h1 style={{ opacity: f.gate ? 0 : 1, transition: `opacity .5s ${f.gate ? '0s' : f.fresh ? '1.2s' : '0s'}` }}>GitHub Factory</h1>
         <div style={head}>
@@ -45,12 +45,11 @@ export const Stage = ({ f, cam, lost, pulls, openPulls, pick }: { f: Factory; ca
       <div className="stage" ref={f.stageRef} style={cam.stage}>
         <div className="frame" style={cam.frame}>
           <div className="drawing" style={cam.drawing}>
-            <Back docks={HOME.map((_, i) => { const w = f.workers.find((x) => x.i === i); return w ? w.mode === 'idle' : null; })} lamps={f.lamps()} alarm={count('fail') > 0} />
-            <Lettering lang={language()} />
+            <Back docks={HOME.map((_, i) => { const w = f.workers.find((x) => x.i === i); return w ? w.mode === 'idle' : null; })} lamps={f.lamps()} alarm={count('fail') > 0} lang={language()} />
             {f.papers.filter((p) => p.col >= 0).map((p) => {
-              const i = seen[p.col]!++, x = 4.11 + p.col * 0.84 + (i % 2) * 0.38, z = 1.86 - Math.floor(i / 2) * 0.42;
+              const i = seen[p.col]!++, x = COL[p.col]! - 0.37 + (i % 2) * 0.38, z = 1.92 - Math.floor(i / 2) * 0.42;
               return i > 3 ? null : (
-                <Spot key={`${p.repo}-${p.n}`} x={x} y={0.07} z={z} zi={1}>
+                <Spot key={`${p.repo}-${p.n}`} x={x} y={0.27} z={z} zi={1}>
                   <svg className="paper" width="20" height="34" viewBox="0 0 20 34" aria-hidden="true"><g transform="matrix(.866 .5 0 1 0 0)">
                     <path d="M0 0h16.5v19.5H0z" fill="#FBFBF9" /><path d="M0 0h16.5v4.5H0z" fill={p.tone} /><path d="M2.5 8.2h9M2.5 11.4h11M2.5 14.6h7" stroke="#8D918E" strokeWidth="1.3" />
                     {p.col === 2 && <><circle cx="13.5" cy="16.5" r="4.6" fill="#4F6652" /><path d="M11.2 16.6l1.7 1.6l3 -3.2" fill="none" stroke="#FFFFFF" strokeWidth="1.4" /></>}
@@ -73,7 +72,6 @@ export const Stage = ({ f, cam, lost, pulls, openPulls, pick }: { f: Factory; ca
             {people.map((u) => { const look = LOOK[Math.max(0, u.seat) % LOOK.length]!, front = u.face[0] === '+', sit = u.mode === 'sit', play = antic(u)?.pose; return <Figure key={u === f.me ? 'me' : u.login} m={u} antic={play} busy={sit && !!sayOf(u.login)}><Someone w={{ tone: look[0], dark: look[1], hair: look[2], eyes: front, back: !front, legs: !sit, sit, bag: !sit, cup: play === 'sip' }} /></Figure>; })}
             <Tables sheets={f.desks} letters={f.letters} />
             <Belt running={f.belt > 0} />
-            <LineLettering lang={language()} />
             <Machines act={f.act} lamp1={MACHINE_LAMP[f.lamp[1]!]} lamp3={MACHINE_LAMP[f.lamp[3]!]} />
             {boxes.map((b) => <Spot key={b.id} x={b.x} y={b.y} z={b.z} zi={b.zi} ms={b.ms}><svg className="parcel" width="100" height="100" viewBox="0 0 100 100" aria-hidden="true"><g transform="translate(50 76)"><Parcel b={f.parcel(b)} /></g></svg></Spot>)}
             {inside && f.workers.map((w) => {
