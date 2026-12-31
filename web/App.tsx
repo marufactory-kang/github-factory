@@ -15,7 +15,7 @@ const factory = new Factory();
 
 export const App = () => {
   useSyncExternalStore(factory.subscribe, factory.read); useSyncExternalStore(onLanguage, language);
-  const [open, setOpen] = useState<Open>(null), [trouble, setTrouble] = useState<Trouble>(''), [lost, setLost] = useState(false), [inside, setInside] = useState(false);
+  const [open, setOpen] = useState<Open>(null), [trouble, setTrouble] = useState<Trouble>(''), [lost, setLost] = useState(false), [inside, setInside] = useState(false), [stuck, setStuck] = useState(false);
   const back = useRef<HTMLElement | null>(null), home = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -38,7 +38,11 @@ export const App = () => {
 
   const show = (next: Open) => { if (!open) back.current = document.activeElement as HTMLElement | null; setOpen(next); };
   const shut = (to = '') => { setOpen(null); requestAnimationFrame(() => (document.getElementById(to) ?? (back.current?.isConnected ? back.current : home.current))?.focus({ preventScroll: true })); };
-  const signOut = async () => { setInside(false); setOpen(null); void api.logout().catch(() => {}); await factory.leave(); };
+  const signOut = async () => {
+    setStuck(false); setInside(false); // stop listening first: the server closes the line, which would skip the walk out
+    try { await api.logout(); } catch { setStuck(true); setInside(true); return; } // still signed in, so stay and say so
+    setOpen(null); await factory.leave();
+  };
 
   const s = factory.snap, cam = factory.camera(), pulls = s?.repos.flatMap((r) => r.pulls.map((p) => ({ repo: r, p }))) ?? [];
   const chosen = open && 'repo' in open && s?.repos.find((r) => r.id === open.repo);
@@ -54,7 +58,7 @@ export const App = () => {
           : open?.what === 'remove' && chosen ? <RemoveSheet key={chosen.id} repo={chosen} close={() => setOpen({ what: 'settings' })} />
           : open?.what === 'settings' ? <Settings f={factory} s={s} remove={(repo) => setOpen({ what: 'remove', repo })} close={() => shut('settings')} />
           : open?.what === 'pull' && pulls.length ? <PullSheet list={pulls} at={open} pick={(repo, n) => setOpen({ what: 'pull', repo, n })} close={shut} />
-          : <Home f={factory} s={s} heading={home} signOut={signOut} order={(repo) => show({ what: 'order', repo })} settings={() => show({ what: 'settings' })} pull={(repo, n) => show({ what: 'pull', repo, n })} />}
+          : <Home f={factory} s={s} heading={home} stuck={stuck} signOut={signOut} order={(repo) => show({ what: 'order', repo })} settings={() => show({ what: 'settings' })} pull={(repo, n) => show({ what: 'pull', repo, n })} />}
       </main>
     </div>
   );

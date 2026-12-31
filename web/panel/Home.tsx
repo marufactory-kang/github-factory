@@ -43,12 +43,13 @@ const Row = ({ f, w, r, open }: { f: Factory; w: Worker; r: Repo; open: (n: numb
 
 const DEMO = [['fail', words('Fail deploy', '배포 실패')], ['pr', words('Open PR', 'PR 열림')], ['issue', words('Open issue', '이슈 등록')], ['next', words('Move PR on', '리뷰 진행')], ['push', words('Push', 'develop 푸시')], ['cifail', words('Fail CI', 'CI 실패')]] as const;
 
-export const Home = ({ f, s, heading, signOut, settings, order, pull }: { f: Factory; s: Snapshot; heading: RefObject<HTMLHeadingElement | null>; signOut: () => void; order: (repo: number) => void; settings: () => void; pull: (repo: number, n: number) => void }) => {
+export const Home = ({ f, s, heading, stuck, signOut, settings, order, pull }: { f: Factory; s: Snapshot; heading: RefObject<HTMLHeadingElement | null>; stuck: boolean; signOut: () => void; order: (repo: number) => void; settings: () => void; pull: (repo: number, n: number) => void }) => {
   const sel = s.repos.find((r) => r.id === f.selected), tests = !!sel?.runs.some((r) => r.kind === 'ci');
   return (
     <div className="home" style={f.fresh ? { animation: 'show .7s ease-out' } : undefined}>
       <section>
         <div className="top"><h2 ref={heading} tabIndex={-1}>{t('Robots', '담당자')}</h2><div className="links"><button type="button" id="settings" className="link" onClick={settings}>{t('Settings', '설정')}</button><button type="button" className="link" onClick={signOut}>{t('Sign out', '로그아웃')}</button></div></div>
+        {stuck && <p className="note bad" role="alert">{t('Could not sign out. You are still signed in. Try again in a moment.', '로그아웃하지 못했습니다. 아직 로그인된 상태입니다. 잠시 뒤 다시 시도해 주세요.')}</p>}
         {!s.repos.length && <><p className="hint">{t('No repositories yet. Add one and it gets a robot of its own.', '아직 담당할 저장소가 없습니다. 저장소를 등록하면 로봇이 한 대씩 배치됩니다.')}</p><button type="button" className="go wide first" onClick={settings}>{t('Add a repository', '저장소 등록하기')}</button></>}
         {s.repos.map((r) => { const w = f.workers.find((x) => x.id === r.id); return w && <Row key={r.id} f={f} w={w} r={r} open={(n) => pull(r.id, n)} />; })}
       </section>

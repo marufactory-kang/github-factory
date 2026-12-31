@@ -6,7 +6,7 @@ import { words } from '../shared/text.ts';
 import { config } from './config.ts';
 import { factory, Refusal } from './factory.ts';
 import { freshen, GitHubError, openSession, revoke } from './github.ts';
-import { endSession, isLive, seal, unseal, type Session } from './session.ts';
+import { isLive, seal, unseal, type Session } from './session.ts';
 
 const SECURE = config.appUrl.startsWith('https:'), WEEK = 7 * 24 * 3600, CALLBACK = `${config.appUrl}/auth/callback`;
 const cookie = (name: string, value: string, age: number) => `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${SECURE ? '; Secure' : ''}`;
@@ -24,6 +24,7 @@ const signedIn = async (req: IncomingMessage, res: ServerResponse): Promise<Sess
   const old = unseal<Session>(cookieOf(req, 'factory'), config.secret);
   if (!isLive(old)) throw new Refusal(401, words('Please sign in.', '로그인이 필요합니다.'));
   const s = await freshen(old).catch((e: unknown) => { throw e instanceof GitHubError ? new Refusal(401, words('Your sign-in has expired.', '로그인이 만료됐습니다.')) : e; });
+  if (!isLive(s)) { void revoke(s); throw new Refusal(401, words('Please sign in.', '로그인이 필요합니다.')); } // signed out while GitHub was answering
   if (s !== old) { res.setHeader('set-cookie', cookie('factory', seal(s, config.secret), WEEK)); factory.renew(s); }
   return s;
 };
@@ -50,14 +51,17 @@ const auth = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
 const api = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
   // Only this page may ask for changes.
   if (req.method !== 'GET' && req.headers.origin !== config.appUrl) throw new Refusal(403, words('This request is not allowed.', '허용되지 않은 요청입니다.'));
-  const s = await signedIn(req, res), path = url.pathname, repo = /^\/api\/repos\/(\d+)\/(form|deploy|rerun|remove)$/.exec(path);
-  if (req.method === 'GET' && path === '/api/me') return json(res, 200, { login: s.login });
-  if (req.method === 'POST' && path === '/api/ping') return json(res, 200, {});
+  const path = url.pathname;
+  // Signing out always works, also when GitHub cannot be reached or the token could not be renewed.
   if (req.method === 'POST' && path === '/api/logout') {
-    endSession(s); factory.leave(s.login); void revoke(s);
+    const s = unseal<Session>(cookieOf(req, 'factory'), config.secret);
+    if (isLive(s)) for (const held of factory.signOut(s)) void revoke(held);
     res.setHeader('set-cookie', cookie('factory', '', 0));
     return json(res, 200, {});
   }
+  const s = await signedIn(req, res), repo = /^\/api\/repos\/(\d+)\/(form|deploy|rerun|remove)$/.exec(path);
+  if (req.method === 'GET' && path === '/api/me') return json(res, 200, { login: s.login });
+  if (req.method === 'POST' && path === '/api/ping') return json(res, 200, {});
   if (req.method === 'GET' && path === '/api/live') {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
     res.write('retry: 3000\n\n');

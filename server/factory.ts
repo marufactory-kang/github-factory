@@ -4,12 +4,12 @@ import { isEmptyPlan, isLinkOnly, planOf, targetOf } from '../shared/order.ts';
 import { words, type Text, type Words } from '../shared/text.ts';
 import { config } from './config.ts';
 import { forget, gh, GitHubError } from './github.ts';
-import { endSession, type Session } from './session.ts';
+import { endSession, isLive, type Session } from './session.ts';
 import { MAX_REPOS, store } from './store.ts';
 import { Watch } from './watch.ts';
 
 interface Line { send: (s: Snapshot) => void; end: () => void }
-interface Guest { session: Session; seat: number; say: Text; /** Repositories this person is an admin of, and when GitHub last said so. */ admin: Map<number, number>; checkedAt: number; lines: Set<Line>; leaving?: NodeJS.Timeout }
+interface Guest { session: Session; seat: number; say: Text; /** Repositories this person is an admin of, and when GitHub last said so. */ admin: Map<number, number>; checkedAt: number; /** Each open page with the session it was opened with. */ lines: Map<Line, Session>; leaving?: NodeJS.Timeout }
 const SEATS = 4, RECHECK = 5 * 60_000, TRUST = 30 * 60_000;
 export class Refusal extends Error {
   status: number;
@@ -55,7 +55,7 @@ let queued = false;
 const broadcast = () => {
   if (queued) return;
   queued = true;
-  setImmediate(() => { queued = false; for (const [login, g] of guests) { const s = snapshot(login, g); g.lines.forEach((l) => l.send(s)); } });
+  setImmediate(() => { queued = false; for (const [login, g] of guests) { const s = snapshot(login, g); for (const l of g.lines.keys()) l.send(s); } });
 };
 const note = (login: string, repo: number, text: Words) => {
   const g = guests.get(login);
@@ -83,6 +83,14 @@ const recheck = async (login: string, g: Guest) => {
   if (refusedToken && g.session.token === asked.token) { endSession(asked); g.admin.clear(); if (guests.get(login) === g) factory.leave(login); }
 };
 
+/** A page stays open for days, a session does not: closes the pages whose session has ended. */
+const sweep = (login: string, g: Guest) => {
+  for (const [line, s] of g.lines) if (!isLive(s)) { g.lines.delete(line); line.end(); }
+  if (isLive(g.session)) return;
+  const other = [...g.lines.values()][0]; // signed in elsewhere as well
+  if (other) { g.session = other; g.checkedAt = 0; } else if (guests.get(login) === g) factory.leave(login);
+};
+
 export const factory = {
   /** Someone opened the page. Returns what to call when they close it. */
   async join(session: Session, line: Line): Promise<() => void> {
@@ -90,12 +98,13 @@ export const factory = {
     let g = guests.get(login);
     if (g) { clearTimeout(g.leaving); g.leaving = undefined; if (g.session.token !== session.token) g.checkedAt = 0; g.session = session; } else {
       const seat = Array.from({ length: SEATS }, (_, i) => i).find((i) => ![...guests.values()].some((x) => x.seat === i)) ?? -1;
-      g = { session, seat, say: '', admin: new Map(), checkedAt: 0, lines: new Set() };
+      g = { session, seat, say: '', admin: new Map(), checkedAt: 0, lines: new Map() };
       guests.set(login, g); write(login, words('arrived', '접속'), null);
     }
     const guest = g;
-    guest.lines.add(line);
+    guest.lines.set(line, session);
     if (Date.now() - guest.checkedAt > 10_000) await recheck(login, guest);
+    sweep(login, guest); // GitHub may have taken a while to answer
     for (const r of store.repos()) if (guest.admin.has(r.id)) watch(r.id).poke();
     broadcast();
     return () => {
@@ -107,9 +116,20 @@ export const factory = {
   leave(login: string) {
     const g = guests.get(login);
     if (!g) return;
-    clearTimeout(g.leaving); guests.delete(login); g.lines.forEach((l) => l.end()); forget(login); write(login, words('left', '나감'), null); broadcast();
+    clearTimeout(g.leaving); guests.delete(login); for (const l of g.lines.keys()) l.end(); forget(login); write(login, words('left', '나감'), null); broadcast();
   },
-  renew(session: Session) { const g = guests.get(session.login); if (g) g.session = session; },
+  renew(session: Session) {
+    const g = guests.get(session.login);
+    if (!g) return;
+    g.session = session; g.lines.forEach((s, line) => { if (s.id === session.id) g.lines.set(line, session); });
+  },
+  /** Ends this session at once, on every page opened with it. Returns the tokens it held, to be revoked. */
+  signOut(s: Session): Session[] {
+    const g = guests.get(s.login), held = [s, ...(g ? [g.session, ...g.lines.values()] : [])].filter((x) => x.id === s.id);
+    endSession(s);
+    if (g) sweep(s.login, g);
+    return [...new Map(held.map((x) => [x.token, x])).values()];
+  },
 
   async register(s: Session, name: string) {
     const full = name.trim().replace(/^https:\/\/github\.com\//, '').replace(/(\.git)?\/?$/, '');
@@ -178,6 +198,7 @@ export const factory = {
 
 // ---- the round: one look at a time per repository, borrowed from anyone signed in who is an admin of it
 const round = () => {
+  for (const [login, g] of guests) sweep(login, g);
   for (const [login, g] of guests) if (Date.now() - g.checkedAt > RECHECK) void recheck(login, g).then(broadcast);
   for (const r of store.repos()) {
     const w = watch(r.id), who = [...guests.values()].find((g) => g.admin.has(r.id));
