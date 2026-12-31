@@ -27,9 +27,9 @@ export const RAILS = { side: 50, behind: 52, front: 54 }, CLIMB = 53;
 /** Stacking order at a point. The office is in front of the line, and the street is in front of the door. */
 export const depth = (x: number, y: number) => (y > FRONT + 0.001 ? 320 + y : y > 9.3 ? 110 + 2 * x : y > 7.6 ? 109 : y < INNER ? inner(x) : y > 3.6 && y < 4.8 ? CLIMB : lane(y) + x);
 
-// The view: before signing in the door stands small in an empty field (FAR). Signing in brings the view up to the door (NEAR), then it pulls back over the whole floor.
-// Each is the point of the drawing in the middle and how much of it is in sight.
-export const FAR = { x: 250, y: 645, w: 580, h: 720 }, NEAR = { x: 300, y: 615, w: 290, h: 345 }, PULL = 1900, COME = 1600;
+// The view: before signing in the door stands small in an empty field (FAR). Signing in brings the view a little closer (NEAR), then it pulls back over the whole floor.
+// x and y are the point of the drawing in the middle, w and h how much of it is in sight. Keep the zoom small: the browser stretches the picture it made at the smaller size, so a big one looks blurred.
+export const FAR = { x: 250, y: 645, w: 580, h: 720 }, NEAR = { x: 300, y: 615, zoom: 1.2 }, PULL = 1900, COME = 1600;
 /** The drawing at the door runs from here to here. Side by side, it and the sign-in stand together in the middle of the page with this gap. */
 export const SPAN = [115, 408] as const, GAP = 88;
 

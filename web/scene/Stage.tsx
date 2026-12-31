@@ -44,7 +44,7 @@ export const Stage = ({ f, cam, lost, pulls, openPulls, pick }: { f: Factory; ca
       </header>
       <div className="stage" ref={f.stageRef} style={cam.stage}>
         <div className="frame" style={cam.frame}>
-          <div className="drawing" style={cam.drawing}>
+          <div className={`drawing${cam.sharp ? ' sharp' : ''}`} style={cam.drawing}>
             <Back docks={HOME.map((_, i) => { const w = f.workers.find((x) => x.i === i); return w ? w.mode === 'idle' : null; })} lamps={f.lamps()} alarm={count('fail') > 0} lang={language()} />
             {f.papers.filter((p) => p.col >= 0).map((p) => {
               const i = seen[p.col]!++, x = COL[p.col]! - 0.37 + (i % 2) * 0.38, z = 1.92 - Math.floor(i / 2) * 0.42;

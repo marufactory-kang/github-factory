@@ -111,7 +111,7 @@ export class Factory {
   }
   private toTop() { if (this.wide()) return; const behavior = this.still ? 'auto' : 'smooth'; window.scrollTo({ top: 0, behavior }); this.stage?.scrollTo({ left: 0, behavior }); }
   camera() {
-    const { vw, page, vh, far, scale, head } = this.size, off = !this.cover, view = this.close ? NEAR : FAR, near = Math.min((this.close ? vh : far) / view.h, vw / view.w), side = Math.max(0, (vw - 1100 * scale) / 2), r1 = (v: number) => Math.round(v * 10) / 10;
+    const { vw, page, vh, far, scale, head } = this.size, off = !this.cover, view = this.close ? NEAR : FAR, near = Math.min(far / FAR.h, vw / FAR.w) * (this.close ? NEAR.zoom : 1), side = Math.max(0, (vw - 1100 * scale) / 2), r1 = (v: number) => Math.round(v * 10) / 10;
     const glide = (what: string) => (this.moving ? `${what} ${this.pace}ms cubic-bezier(.4,0,.2,1)` : 'none'), fade = this.moving ? (off ? '620ms ease-in-out 60ms' : '800ms ease-out') : '';
     // Where the pair starts, how far the sign-in moves out of the side panel to join the door, and the sideways place of the drawing.
     const art = (SPAN[1] - SPAN[0]) * Math.min(far / FAR.h, vw / FAR.w), pad = Math.max(16, Math.min(34, page * 0.017)), start = (page - art - GAP - (page - vw - 2 * pad)) / 2;
@@ -125,6 +125,7 @@ export class Factory {
       stage: { marginTop: Math.round(rise - head), transition: glide('margin-top'), overflowX: off && !this.moving ? ('auto' as const) : ('hidden' as const) },
       frame: { width: Math.round(1100 * scale), height: off ? Math.round(880 * scale) : vh, transition: glide('height') },
       drawing: { transform: off ? `translate(0px, 0px) scale(${scale})` : `translate(${r1(camX)}px, ${r1(vh / 2 - view.y * near)}px) scale(${near})`, transition: glide('transform') },
+      sharp: !off || this.moving,
       doorZ: off && !this.moving ? 125 : 301,
       doorOpen: this.door || [this.me, ...this.others].some((u) => u.mode === 'walk' && u.x === ENTRY),
     };

@@ -8,6 +8,9 @@ import { H as HIGH, W as WIDE } from '../engine/world.ts';
 export const DEPTH = 10.4;
 const X = 6.5, WD = 1.2, HT = 1.9;
 const Svg = ({ children }: { children: React.ReactNode }) => <svg className="layer" width={WIDE} height={HIGH} viewBox={`0 0 ${WIDE} ${HIGH}`} aria-hidden="true">{children}</svg>;
+/** The door and what lies in front of it. Kept as small pictures of their own, because while the view moves the browser draws anything larger than the window at a low resolution. */
+const [AX, AY, AW, AH] = [90, 370, 370, 480];
+const Near = ({ children }: { children: React.ReactNode }) => <svg className="layer near" style={{ left: AX, top: AY }} width={AW} height={AH} viewBox={`${AX} ${AY} ${AW} ${AH}`} aria-hidden="true">{children}</svg>;
 
 /** Step and pavers from the door out to the street. */
 export const Way = memo(({ K: k }: { K: Kit }) => all(k.box(X - 0.15, DEPTH, -0.3, WD + 0.3, 0.8, 0.15, STEEL), ...Array.from({ length: 5 }, (_, i) => k.box(X - 0.1, DEPTH + 0.95 + i * 0.68, -0.34, WD + 0.2, 0.58, 0.05, ['#CDD4D9', '#AEB7BF', '#9AA5AE']))));
@@ -16,17 +19,19 @@ export const Way = memo(({ K: k }: { K: Kit }) => all(k.box(X - 0.15, DEPTH, -0.
 export const Veil = memo(({ light }: { light: boolean }) => {
   const Y = DEPTH, R = X + WD, { wy, wx, flat } = K, from = P(X + 0.6, Y, -0.15), to = P(X + 0.6, Y + 2.6, -0.26), s: Pt[] = [P(X - 0.5, Y - 0.1, -0.3), P(X - 0.5, Y + 1.1, -0.3), P(R + 0.55, Y + 1.1, -0.3), P(R + 0.75, Y + 0.5, -0.3), P(R + 0.75, Y - 0.5, -0.3)];
   return (
-    <Svg>
-      <defs>
-        <filter id="veilsoft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="6" /></filter>
-        <linearGradient id="doorlight" gradientUnits="userSpaceOnUse" x1={n(from[0])} y1={n(from[1])} x2={n(to[0])} y2={n(to[1])}><stop offset="0" stopColor="#F4E6C0" stopOpacity=".75" /><stop offset="1" stopColor="#F4E6C0" stopOpacity="0" /></linearGradient>
-      </defs>
-      {path('M-1400 -900H2600V1900H-1400z' + d([P(X, Y, 0), P(R, Y, 0), P(R, Y, HT), P(X, Y, HT)]), '#F3F3F0', { fillRule: 'evenodd' })}
-      <g filter="url(#veilsoft)">{path(d(s), '#5E6C79', { opacity: 0.38 })}</g>
-      {all(wy(X - 0.3, -0.3, WD + 0.6, 0.21, Y, DEEP[1]), wy(X - 0.3, -0.09, WD + 0.6, 0.09, Y, '#B1BAC1'), wx(Y - 0.42, -0.3, 0.42, 0.21, R + 0.3, DEEP[2]), wx(Y - 0.42, -0.09, 0.42, 0.09, R + 0.3, '#9AA5AE'), flat(X - 0.3, Y - 0.42, 0.3, 0.42, 0, '#E2E6E8'), flat(R, Y - 0.42, 0.3, 0.42, 0, '#E2E6E8'))}
-      <Way K={K} />
-      <path d={d([P(X, Y, -0.15), P(R, Y, -0.15), P(R + 0.12, Y + 2.6, -0.26), P(X - 0.35, Y + 2.6, -0.26)])} fill="url(#doorlight)" style={{ opacity: light ? 1 : 0, transition: 'opacity .7s' }} />
-    </Svg>
+    <>
+      <Svg>{path('M-1400 -900H2600V1900H-1400z' + d([P(X, Y, 0), P(R, Y, 0), P(R, Y, HT), P(X, Y, HT)]), '#F3F3F0', { fillRule: 'evenodd' })}</Svg>
+      <Near>
+        <defs>
+          <filter id="veilsoft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="6" /></filter>
+          <linearGradient id="doorlight" gradientUnits="userSpaceOnUse" x1={n(from[0])} y1={n(from[1])} x2={n(to[0])} y2={n(to[1])}><stop offset="0" stopColor="#F4E6C0" stopOpacity=".75" /><stop offset="1" stopColor="#F4E6C0" stopOpacity="0" /></linearGradient>
+        </defs>
+        <g filter="url(#veilsoft)">{path(d(s), '#5E6C79', { opacity: 0.38 })}</g>
+        {all(wy(X - 0.3, -0.3, WD + 0.6, 0.21, Y, DEEP[1]), wy(X - 0.3, -0.09, WD + 0.6, 0.09, Y, '#B1BAC1'), wx(Y - 0.42, -0.3, 0.42, 0.21, R + 0.3, DEEP[2]), wx(Y - 0.42, -0.09, 0.42, 0.09, R + 0.3, '#9AA5AE'), flat(X - 0.3, Y - 0.42, 0.3, 0.42, 0, '#E2E6E8'), flat(R, Y - 0.42, 0.3, 0.42, 0, '#E2E6E8'))}
+        <Way K={K} />
+        <path d={d([P(X, Y, -0.15), P(R, Y, -0.15), P(R + 0.12, Y + 2.6, -0.26), P(X - 0.35, Y + 2.6, -0.26)])} fill="url(#doorlight)" style={{ opacity: light ? 1 : 0, transition: 'opacity .7s' }} />
+      </Near>
+    </>
   );
 });
 
@@ -42,7 +47,7 @@ export const Door = memo(({ open }: { open: boolean }) => {
   const Y = DEPTH - 0.2, T = 0.11;
   return (
     <>
-      <Svg>{all(blk(X - T, Y, 0, T, 0.2, HT, DARK, 0.3), blk(X + WD, Y, 0, T, 0.2, HT, DARK, 0.3), blk(X - T, Y, HT, WD + 2 * T, 0.2, 0.13, YELLOW))}</Svg>
+      <Near>{all(blk(X - T, Y, 0, T, 0.2, HT, DARK, 0.3), blk(X + WD, Y, 0, T, 0.2, HT, DARK, 0.3), blk(X - T, Y, HT, WD + 2 * T, 0.2, 0.13, YELLOW))}</Near>
       <div className="leaf" style={{ left: `${n(hinge[0])}px`, top: `${n(hinge[1] - lh)}px`, width: lw, height: lh, transform: `scale(1.2247) rotateX(-35.264deg) rotateY(${open ? -135 : -45}deg)` }}>
         <div><Face skin={NAVY[1]} edge={NAVY[2]} pane="#CFE0EE" /></div>
         <div style={{ transform: `translateZ(-${thick}px)` }}><Face skin={NAVY[2]} edge={DEEP[2]} pane="#A9BFD3" /></div>

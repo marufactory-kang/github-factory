@@ -37,6 +37,7 @@ button:disabled { cursor: not-allowed; }
 .paper { left: 0; top: 0; }
 .chair { left: -40px; top: -60px; }
 .desk { left: -30px; top: -50px; }
+.sharp .near { will-change: transform; }
 .veil { position: absolute; inset: 0; z-index: 300; pointer-events: none; }
 .leaf { position: absolute; z-index: 1; transform-origin: 0 100%; transform-style: preserve-3d; transition: transform 0.8s cubic-bezier(0.4, 0, 0.2, 1); }
 .leaf > div { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
