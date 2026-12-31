@@ -1,0 +1,183 @@
+// Everyone who has the page open, the repositories being watched, and what each person may see of them.
+import type { LogLine, OrderForm, Person, Snapshot } from '../shared/types.ts';
+import { isEmptyPlan, isLinkOnly, planOf, targetOf } from '../shared/order.ts';
+import { config } from './config.ts';
+import { forget, gh, GitHubError } from './github.ts';
+import type { Session } from './session.ts';
+import { MAX_REPOS, store } from './store.ts';
+import { Watch } from './watch.ts';
+
+interface Line { send: (s: Snapshot) => void; end: () => void }
+interface Guest { session: Session; seat: number; say: string; admin: Set<number>; checkedAt: number; lines: Set<Line>; leaving?: NodeJS.Timeout }
+const SEATS = 4, RECHECK = 5 * 60_000;
+export class Refusal extends Error {
+  status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+const refused = (e: unknown, words: Record<number, string>): never => {
+  if (e instanceof GitHubError) throw new Refusal(e.status === 401 ? 401 : 400, words[e.status] ?? `GitHub가 요청을 거절했습니다. ${e.message}`);
+  throw e;
+};
+
+const guests = new Map<string, Guest>();
+const log: (LogLine & { repo: number | null })[] = [];
+let lineId = 0;
+const write = (name: string, text: string, repo: number | null, bad = false, at = new Date().toISOString()) => {
+  log.push({ id: ++lineId, at, name, text, bad, repo });
+  log.sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id);
+  log.length = Math.min(log.length, 200);
+};
+const watches = new Map<number, Watch>();
+const watch = (id: number) => {
+  let w = watches.get(id);
+  if (!w) {
+    // A look that was under way when the repository was removed has nothing left to report.
+    const made = new Watch(store.repos().find((r) => r.id === id)!, (repo, text, bad, at) => { if (watches.get(id) === made) write(repo.full.split('/')[1]!, text, repo.id, bad, at); });
+    w = made; watches.set(id, w);
+  }
+  return w;
+};
+
+const people = (): Person[] => [...guests].map(([login, g]) => ({ login, seat: g.seat, say: g.say }));
+const snapshot = (login: string, g: Guest): Snapshot => ({
+  me: login, demo: config.demo,
+  // What someone does in a repository the reader cannot see stays hidden; only their presence shows.
+  people: people().map((p) => ({ ...p, say: p.login === login || sharedSay(p.login, g) ? p.say : '' })),
+  repos: store.repos().filter((r) => g.admin.has(r.id)).map((r) => watch(r.id).view),
+  log: log.filter((l) => l.repo === null || g.admin.has(l.repo)).slice(0, 12).map(({ repo: _, ...l }) => l),
+});
+const saidAbout = new Map<string, number>();
+const sharedSay = (login: string, g: Guest) => { const id = saidAbout.get(login); return id !== undefined && g.admin.has(id); };
+
+let queued = false;
+const broadcast = () => {
+  if (queued) return;
+  queued = true;
+  setImmediate(() => { queued = false; for (const [login, g] of guests) { const s = snapshot(login, g); g.lines.forEach((l) => l.send(s)); } });
+};
+const note = (login: string, repo: number, text: string) => {
+  const g = guests.get(login);
+  if (!g) return;
+  g.say = text; saidAbout.set(login, repo); broadcast();
+  setTimeout(() => { if (g.say === text) { g.say = ''; broadcast(); } }, 3500).unref();
+};
+
+const isAdmin = async (s: Session, full: string) => {
+  try { const r = await gh<{ id: number; full_name: string; permissions?: { admin?: boolean } }>(s, `/repos/${full}`); return { id: r.id, full: r.full_name, admin: r.permissions?.admin === true }; } catch (e) {
+    if (e instanceof GitHubError && [403, 404, 451].includes(e.status)) return null;
+    throw e;
+  }
+};
+const recheck = async (g: Guest) => {
+  g.checkedAt = Date.now();
+  await Promise.all(store.repos().map(async (r) => {
+    const got = await isAdmin(g.session, r.full).catch(() => undefined);
+    if (got === undefined) return; // GitHub did not answer: keep what was known
+    if (got?.admin && got.id === r.id) { g.admin.add(r.id); store.rename(r.id, got.full); } else g.admin.delete(r.id);
+  }));
+};
+
+export const factory = {
+  /** Someone opened the page. Returns what to call when they close it. */
+  async join(session: Session, line: Line): Promise<() => void> {
+    const login = session.login;
+    let g = guests.get(login);
+    if (g) { clearTimeout(g.leaving); g.leaving = undefined; g.session = session; } else {
+      const seat = Array.from({ length: SEATS }, (_, i) => i).find((i) => ![...guests.values()].some((x) => x.seat === i)) ?? -1;
+      g = { session, seat, say: '', admin: new Set(), checkedAt: 0, lines: new Set() };
+      guests.set(login, g); write(login, '접속', null);
+    }
+    const guest = g;
+    guest.lines.add(line);
+    if (Date.now() - guest.checkedAt > 10_000) await recheck(guest);
+    for (const r of store.repos()) if (guest.admin.has(r.id)) watch(r.id).poke();
+    broadcast();
+    return () => {
+      guest.lines.delete(line);
+      // A reload closes the page for a moment. That is not leaving.
+      if (!guest.lines.size && guests.get(login) === guest) guest.leaving = setTimeout(() => this.leave(login), 4000);
+    };
+  },
+  leave(login: string) {
+    const g = guests.get(login);
+    if (!g) return;
+    clearTimeout(g.leaving); guests.delete(login); g.lines.forEach((l) => l.end()); forget(login); write(login, '나감', null); broadcast();
+  },
+  renew(session: Session) { const g = guests.get(session.login); if (g) g.session = session; },
+
+  async register(s: Session, name: string) {
+    const full = name.trim().replace(/^https:\/\/github\.com\//, '').replace(/(\.git)?\/?$/, '');
+    if (!/^[\w.-]+\/[\w.-]+$/.test(full)) throw new Refusal(400, 'owner/repo 형식으로 입력해 주세요.');
+    const got = await isAdmin(s, full).catch((e: unknown) => refused(e, {}));
+    if (!got) throw new Refusal(400, '저장소를 찾을 수 없습니다. 이름과 접근 권한을 확인해 주세요.');
+    if (!got.admin) throw new Refusal(403, '내가 admin인 저장소만 등록할 수 있습니다.');
+    if (!store.repos().some((r) => r.id === got.id)) {
+      if (store.repos().length >= MAX_REPOS) throw new Refusal(400, `저장소는 ${MAX_REPOS}개까지 등록할 수 있습니다.`);
+      store.addRepo(got.id, got.full); write(got.full.split('/')[1]!, '담당자 배치', got.id);
+    }
+    await Promise.all([...guests.values()].map(recheck));
+    watch(got.id).poke(); broadcast();
+    return { id: got.id };
+  },
+  /** Takes a repository out for everyone. Nothing changes on GitHub. */
+  async remove(s: Session, id: number) {
+    const { saved } = await this.allowed(s, id);
+    store.removeRepo(id); watches.delete(id);
+    for (let i = log.length - 1; i >= 0; i--) if (log[i]!.repo === id) log.splice(i, 1);
+    write(saved.full.split('/')[1]!, `등록 해제 (${s.login})`, id);
+    broadcast();
+  },
+  /** Permission is asked anew for everything that changes something. */
+  async allowed(s: Session, id: number) {
+    const repo = store.repos().find((r) => r.id === id), got = repo && (await isAdmin(s, repo.full).catch((e: unknown) => refused(e, {})));
+    if (!got?.admin || got.id !== id || !store.repos().includes(repo!)) throw new Refusal(404, '이 저장소를 볼 권한이 없습니다.');
+    return watch(id);
+  },
+  async form(s: Session, id: number, ref?: string): Promise<OrderForm> {
+    const w = await this.allowed(s, id);
+    try {
+      const [f, branches, tags] = await Promise.all([w.forms(s, ref), gh<{ name: string }[]>(s, `${w.path}/branches?per_page=100`), gh<{ name: string }[]>(s, `${w.path}/tags?per_page=100`)]);
+      return { ...f, branches: branches.map((b) => b.name), tags: tags.map((t) => t.name) };
+    } catch (e) { return refused(e, {}); }
+  },
+  async deploy(s: Session, id: number, order: { workflow: number; ref: string; values: Record<string, string> }) {
+    const w = await this.allowed(s, id), form = await this.form(s, id, order.ref), wf = form.workflows.find((x) => x.id === order.workflow);
+    if (!wf) throw new Refusal(400, '이 브랜치에는 직접 실행할 수 있는 워크플로가 없습니다.');
+    const values: Record<string, string> = {};
+    for (const i of wf.inputs) {
+      const v = order.values[i.key] ?? i.def;
+      if (i.type === 'choice' && !i.options.includes(v)) throw new Refusal(400, `${i.label} 값을 다시 골라 주세요.`);
+      if (i.type === 'boolean' && v !== 'true' && v !== 'false') throw new Refusal(400, `${i.label} 값을 다시 골라 주세요.`);
+      if (i.required && !v) throw new Refusal(400, `${i.label} 값을 입력해 주세요.`);
+      values[i.key] = v;
+    }
+    const plan = planOf(wf, values, form), target = targetOf(wf, values);
+    if (isEmptyPlan(plan)) throw new Refusal(400, '배포할 내용이 없습니다. 항목을 하나 이상 켜 주세요.');
+    const got = await gh<{ workflow_run_id?: number } | null>(s, `${w.path}/actions/workflows/${wf.id}/dispatches`, { method: 'POST', body: { ref: order.ref, inputs: values } })
+      .catch((e: unknown) => refused(e, { 403: 'GitHub가 실행을 거절했습니다. 저장소 권한이나 조직의 OAuth 앱 허용 설정을 확인해 주세요.' }));
+    if (got?.workflow_run_id) store.addOrder({ run: got.workflow_run_id, target, linkOnly: isLinkOnly(plan) });
+    note(s.login, id, `${target ? `${target} ` : ''}배포 요청`);
+    [500, 2500, 5000].forEach((ms) => setTimeout(() => w.poke(), ms).unref());
+  },
+  async rerun(s: Session, id: number, key: string) {
+    const w = await this.allowed(s, id), ids = w.failedRuns(key);
+    if (!ids.length) throw new Refusal(400, '다시 실행할 실패가 없습니다. 이미 다시 실행했을 수 있습니다.');
+    for (const run of ids) await gh(s, `${w.path}/actions/runs/${run}/rerun-failed-jobs`, { method: 'POST' }).catch((e: unknown) => refused(e, {}));
+    note(s.login, id, '다시 실행 요청');
+    [500, 2500, 5000].forEach((ms) => setTimeout(() => w.poke(), ms).unref());
+  },
+  /** Demo only: look right away instead of waiting for the next round. */
+  pokeAll() { watches.forEach((w) => w.poke()); },
+};
+
+// ---- the round: one look at a time per repository, borrowed from anyone signed in who is an admin of it
+const round = () => {
+  for (const g of guests.values()) if (Date.now() - g.checkedAt > RECHECK) void recheck(g).then(broadcast);
+  for (const r of store.repos()) {
+    const w = watch(r.id), who = [...guests.values()].find((g) => g.admin.has(r.id));
+    if (!who || w.busy || Date.now() < w.due) continue;
+    w.busy = true;
+    void w.look(who.session).then((changed) => { if (changed) broadcast(); }).finally(() => { w.busy = false; });
+  }
+};
+setInterval(round, 500).unref();

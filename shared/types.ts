@@ -1,0 +1,106 @@
+// What the server tells the browser. One snapshot holds everything one person is allowed to see.
+
+/** none: the workflow has no such step. wait: not reached yet. */
+export type StepState = 'none' | 'wait' | 'run' | 'ok' | 'skip' | 'bad';
+export type RunState = 'queued' | 'waiting' | 'running' | 'ok' | 'bad' | 'cancelled';
+export type PullStatus = 'ci' | 'cifail' | 'review' | 'fix' | 'merge';
+
+export interface Pull {
+  n: number;
+  title: string;
+  from: string;
+  base: string;
+  url: string;
+  status: PullStatus;
+  /** 2 or more once changes were requested and new commits came in. */
+  round: number;
+  hasCi: boolean;
+}
+
+export interface Run {
+  /** `deploy:<run id>` or `ci:<commit>`: several CI workflows on one commit count as one. */
+  key: string;
+  kind: 'deploy' | 'ci';
+  attempt: number;
+  state: RunState;
+  ref: string;
+  url: string;
+  actor: string;
+  at: string;
+  /** Deploys: where it goes, if known. */
+  target: string;
+  /** Deploys: nothing is uploaded, only the link moves. */
+  linkOnly: boolean;
+  /** Deploys: the five stations of the line. CI: the four lamps of the tower. */
+  steps: StepState[];
+  /** CI: the open pull request the commit belongs to. */
+  pr: number | null;
+}
+
+export interface Repo {
+  id: number;
+  name: string;
+  full: string;
+  /** Stable colour of the robot. */
+  slot: number;
+  /** First data from GitHub has arrived. */
+  ready: boolean;
+  canDeploy: boolean;
+  pulls: Pull[];
+  runs: Run[];
+  issues: number[];
+  error: string;
+}
+
+export interface Person {
+  login: string;
+  /** Desk number, or -1 when all desks are taken. */
+  seat: number;
+  say: string;
+}
+
+export interface LogLine {
+  id: number;
+  at: string;
+  name: string;
+  text: string;
+  bad: boolean;
+}
+
+export interface Snapshot {
+  me: string;
+  people: Person[];
+  repos: Repo[];
+  log: LogLine[];
+  demo: boolean;
+}
+
+// ---- order sheet
+
+export type InputType = 'choice' | 'boolean' | 'text';
+export interface OrderInput {
+  key: string;
+  label: string;
+  type: InputType;
+  options: string[];
+  def: string;
+  required: boolean;
+}
+/** A station of the line and the conditions of the steps that belong to it. An empty string means the step always runs. */
+export interface OrderStation {
+  k: number;
+  when: string[];
+}
+export interface OrderWorkflow {
+  id: number;
+  name: string;
+  inputs: OrderInput[];
+  stations: OrderStation[];
+}
+export interface OrderForm {
+  ref: string;
+  branches: string[];
+  tags: string[];
+  workflows: OrderWorkflow[];
+}
+export type OrderValues = Record<string, string>;

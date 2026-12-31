@@ -1,1 +1,56 @@
-# github-factory
+# GitHub Factory
+
+등록한 GitHub 저장소의 배포(Actions)와 PR 처리를 공장으로 보여주는 웹 페이지입니다. 저장소마다 담당 로봇이 한 대씩 있고, 일이 생기면 해당 구역으로 가서 처리합니다.
+
+## 먼저 둘러보기
+
+GitHub 설정 없이 예시 저장소로 실행합니다. github.com에는 아무것도 보내지 않습니다. Node 24 이상이 필요합니다.
+
+```sh
+npm install
+npm run demo
+```
+
+http://localhost:5180 을 열고 예시 계정을 고르면 됩니다.
+
+## 내 저장소로 실행하기
+
+1. GitHub의 Settings > Developer settings > OAuth Apps에서 앱을 만듭니다.
+   - Homepage URL: `http://localhost:5180`
+   - Authorization callback URL: `http://localhost:5180/auth/callback`
+2. `.env.example`을 `.env`로 복사하고 Client ID, Client secret, `SESSION_SECRET`을 채웁니다.
+3. `npm run dev`를 실행합니다.
+4. 로그인한 뒤 패널의 "저장소 이름"에 `owner/repo`를 넣어 등록합니다.
+
+조직 저장소가 보이지 않으면 조직 관리자가 이 OAuth App을 승인해야 할 수 있습니다(조직 Settings > Third-party Access).
+
+서버에 올릴 때는 `npm run build` 후 `npm start`를 실행합니다. `APP_URL`을 실제 주소(https)로 바꾸고 OAuth App의 두 주소도 같게 맞춥니다.
+
+## 동작 방식
+
+- **권한**: 로그인한 사용자가 admin인 저장소만 보이고, 배포와 다시 실행은 그 사용자의 권한으로 요청합니다.
+- **토큰**: GitHub 토큰은 암호화된 쿠키에만 있고 서버 디스크에는 저장하지 않습니다. OAuth 권한 범위는 `repo`입니다.
+- **배포**: `workflow_dispatch`가 있는 워크플로의 입력 항목을 읽어 작업 지시서를 만듭니다. PROD는 한 번 더 확인합니다.
+- **PR**: CI 테스트, 사람 리뷰, 머지 순서로 보여줍니다. 리뷰와 머지는 GitHub에서 합니다. 초안 PR은 표시하지 않습니다.
+- **갱신**: admin 사용자가 접속해 있는 동안 GitHub를 확인합니다. 진행 중인 일이 있으면 4초, 없으면 12초 간격입니다.
+- **저장**: 등록한 저장소 목록과 최근 배포 대상은 `data/factory.json`에 저장합니다. 저장소는 8개까지 등록할 수 있습니다. 패널의 "저장소 빼기"로 빼면 모든 접속자의 화면에서 사라지고, GitHub에는 영향이 없습니다.
+
+이 페이지 밖에서 시작한 배포는 실행 제목에 DEV나 PROD가 있어야 상자에 대상이 표시됩니다. 워크플로에 아래처럼 `run-name`을 두면 됩니다. `target`은 배포 대상 입력의 이름입니다.
+
+```yaml
+run-name: Deploy ${{ inputs.target }}
+```
+
+## 개발
+
+```sh
+npm run check   # 타입 검사
+npm test        # 단위 테스트
+```
+
+| 폴더 | 내용 |
+| --- | --- |
+| `server/` | 로그인, GitHub 조회와 요청, 실시간 전송 |
+| `web/` | 화면. `engine/`은 움직임, `scene/`은 그림, `panel/`은 오른쪽 패널 |
+| `shared/` | 서버와 화면이 함께 쓰는 타입과 배포 계획 계산 |
+| `mock/` | 데모용 가짜 GitHub |
