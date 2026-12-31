@@ -2,12 +2,12 @@
 export interface Adf { type?: string; text?: string; content?: Adf[]; attrs?: Record<string, unknown>; marks?: { type: string; attrs?: Record<string, unknown> }[] }
 
 const attr = (n: Adf, key: string) => { const v = n.attrs?.[key]; return typeof v === 'string' || typeof v === 'number' ? String(v) : ''; };
-const web = (href: string) => (/^(https?|mailto):/i.test(href) ? href.trim().replace(/\s/g, '%20') : '');
-/** A tag would vanish on GitHub. */
-const tags = (s: string) => s.replace(/</g, '\\<');
-/** An @name would notify whoever has that name on GitHub. Code and addresses, where it does not, stay as they are. */
-const calm = (s: string) => s.replace(/\\[\\`]|(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|https?:\/\/[^\s)]+|(?<!\w)@(?=[a-z\d])/gi, (m) => (m === '@' ? '@\u200b' : m));
-const plain = (s: string) => calm(tags(s));
+/** Characters that could end the address early, or start something else, are written as %xx. */
+const web = (href: string) => { const s = href.trim(); return /^https?:/i.test(s) ? s.replace(/[\s<>`\\@]|&(?=#?\w+;)/g, encodeURIComponent) : /^mailto:/i.test(s) ? s.replace(/[\s<>`\\]|&(?=#?\w+;)/g, encodeURIComponent) : ''; };
+/** An @name would notify whoever has that name on GitHub. An @ at the very end counts too: the name may follow in the next part. */
+const calm = (s: string) => s.replace(/https?:\/\/[^\s)]+|(?<![a-z\d])@(?=[a-z\d]|$)/gi, (m) => (m === '@' ? '@\u200b' : m.replace(/@/g, '%40')));
+/** Text as it was typed: nothing in it may become a tag, code or a character code on GitHub. */
+const plain = (s: string) => calm(s).replace(/[\\<`]|&(?=#?\w+;)/g, '\\$&');
 const fence = (s: string, least: number) => '`'.repeat(Math.max(least, ...[...s.matchAll(/`+/g)].map((m) => m[0].length + 1)));
 const file = (n: Adf) => `(Jira attachment${attr(n, 'alt') ? `: ${plain(attr(n, 'alt'))}` : ''})`;
 
@@ -15,29 +15,30 @@ const styled = (n: Adf): string => {
   const raw = n.text ?? '', marks = n.marks ?? [], has = (type: string) => marks.some((m) => m.type === type);
   const [, before, core, after] = /^(\s*)([\s\S]*?)(\s*)$/.exec(raw)!;
   if (!core) return raw;
-  let s = tags(core!);
-  if (has('code')) { const f = fence(core!, 1), pad = /^`|`$/.test(core!) ? ' ' : ''; s = f + pad + core + pad + f; }
+  let s = plain(core!);
+  if (has('code')) { const code = core!.replace(/\s*[\r\n]\s*/g, ' '), f = fence(code, 1), pad = /^`|`$/.test(code) ? ' ' : ''; s = f + pad + code + pad + f; }
   if (has('strong')) s = `**${s}**`;
   if (has('em')) s = `_${s}_`;
   if (has('strike')) s = `~~${s}~~`;
   const href = web(String(marks.find((m) => m.type === 'link')?.attrs?.href ?? ''));
-  if (href) s = href === core ? href : `[${s}](${href.replace(/\(/g, '%28').replace(/\)/g, '%29')})`;
+  if (href) s = href === web(core!) ? href : `[${s}](${href.replace(/\(/g, '%28').replace(/\)/g, '%29')})`;
   return before + s + after;
 };
-/** Calmed as a whole, because an @ and a name may sit in two parts next to each other. */
-const inline = (list: Adf[] = []): string => calm(list.map((n) => {
+/** Two pieces of code side by side are kept apart, or their marks would run together and end the code early. */
+const join = (parts: string[]) => parts.reduce((all, s) => all + (all.endsWith('`') && s.startsWith('`') ? '\u200b' : '') + s, '');
+const inline = (list: Adf[] = []): string => join(list.map((n) => {
   switch (n.type) {
     case 'text': return styled(n);
     case 'hardBreak': return '\n';
-    case 'mention': return tags(attr(n, 'text').replace(/^@+/, ''));
-    case 'emoji': return tags(attr(n, 'text') || attr(n, 'shortName'));
-    case 'status': return tags(attr(n, 'text'));
+    case 'mention': return plain(attr(n, 'text').replace(/^@+/, ''));
+    case 'emoji': return plain(attr(n, 'text') || attr(n, 'shortName'));
+    case 'status': return plain(attr(n, 'text'));
     case 'date': { const d = new Date(Number(attr(n, 'timestamp'))); return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10); }
     case 'inlineCard': return web(attr(n, 'url'));
     case 'media': case 'mediaInline': return file(n);
-    default: return n.content ? inline(n.content) : tags(n.text ?? '');
+    default: return n.content ? inline(n.content) : plain(n.text ?? '');
   }
-}).join(''));
+}));
 
 const LISTS = ['bulletList', 'orderedList', 'taskList', 'decisionList'];
 const item = (mark: string, body: string) => mark + body.replace(/\n(?=.)/g, `\n${' '.repeat(mark.length)}`);
@@ -62,7 +63,7 @@ const block = (n: Adf): string => {
     case 'media': return file(n);
     case 'blockCard': case 'embedCard': return web(attr(n, 'url'));
     case 'paragraph': case 'caption': return inline(kids);
-    default: return kids.some((k) => k.type === 'text') ? inline(kids) : n.type === 'text' ? calm(styled(n)) : blocks(kids);
+    default: return kids.some((k) => k.type === 'text') ? inline(kids) : n.type === 'text' ? styled(n) : blocks(kids);
   }
 };
 const blocks = (list: Adf[] = []): string => list.reduce((all, n, i) => {

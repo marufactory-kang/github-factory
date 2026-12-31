@@ -23,9 +23,13 @@ test('a name cannot be slipped in through other parts, and addresses and code st
   expect(md(p(part('mention', { text: '@@octocat' }), txt(' '), part('mention', { text: 'x @octocat <b>' })))).toBe(`octocat x @${Z}octocat \\<b>`);
   expect(md(p(part('emoji', { text: '@octocat' }), txt(' '), part('emoji', { shortName: '<i>' }), txt(' '), part('status', { text: '@octo/team' })))).toBe(`@${Z}octocat \\<i> @${Z}octo/team`);
   expect(md(p(txt('@'), txt('octocat')))).toBe(`@${Z}octocat`);
-  for (const [given, safe] of [['`@octocat', `\`@${Z}octocat`], ['\\`@octocat`', `\\\`@${Z}octocat\``], ['``@octocat`', `\`\`@${Z}octocat\``], ['`a``@octocat', `\`a\`\`@${Z}octocat`], ['\\@octocat', `\\@${Z}octocat`]] as const) expect(md(p(txt(given)))).toBe(safe); // none of these is code
-  expect(md(p(txt('https://a.b/@octocat and `@types/node`')))).toBe('https://a.b/@octocat and `@types/node`');
-  expect(md({ type: 'blockCard', attrs: { url: 'https://a.b/ @octocat' } }, { type: 'mediaSingle', content: [part('media', { alt: '@octocat.png' })] })).toBe(`https://a.b/%20@octocat\n\n(Jira attachment: @${Z}octocat.png)`);
+  // Typed marks are text, never code, so nothing between them is left as it is.
+  for (const [given, safe] of [['`@octocat`', `\\\`@${Z}octocat\\\``], ['\\`@octocat', `\\\\\\\`@${Z}octocat`], ['a `b\n\n@octocat` c', `a \\\`b\n\n@${Z}octocat\\\` c`], ['&#64;octocat @&#111;ctocat', '\\&#64;octocat @\\&#111;ctocat'], ['\\<b>', '\\\\\\<b>']] as const) expect(md(p(txt(given)))).toBe(safe);
+  expect(md(p(txt('x'), txt('@octocat', 'em')))).toBe(`x_@${Z}octocat_`);
+  expect(md(p(txt('a', 'code'), txt('b`c', 'code'), txt('@types/node', 'code')))).toBe(`\`a\`${Z}\`\`b\`c\`\`${Z}\`@types/node\``);
+  expect(md(p(txt('https://a.b/@octocat https://<@octocat')))).toBe('https://a.b/%40octocat https://\\<%40octocat');
+  expect(md(p(txt('https://a.b/@x', ['link', { href: 'https://a.b/@x' }]), txt(' '), txt('me', ['link', { href: 'mailto:a@b.c' }])))).toBe('https://a.b/%40x [me](mailto:a@b.c)');
+  expect(md({ type: 'blockCard', attrs: { url: 'https://a.b/ @octocat' } }, { type: 'mediaSingle', content: [part('media', { alt: '@octocat.png' })] })).toBe(`https://a.b/%20%40octocat\n\n(Jira attachment: @${Z}octocat.png)`);
 });
 test('lists nest, and code, quotes and tables keep their shape', () => {
   expect(md({ type: 'orderedList', content: [li(p(txt('one'))), li(p(txt('two')), { type: 'bulletList', content: [li(p(txt('deep')))] })] })).toBe('1. one\n2. two\n   - deep');
