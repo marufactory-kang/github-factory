@@ -1,4 +1,5 @@
 // Places on the floor, in world units. x runs along the back wall, y toward the street, z up.
+import { words } from '../../shared/text.ts';
 export const W = 1100, H = 880;
 export const DECK = 0.45, HALL = 3.3, LANE = 5.6, BELT = 0.55, CY = 6.55, TABLE = 1.02;
 /** The five stations of the line, and where the robot stands beside each. */
@@ -8,7 +9,7 @@ export const HOME = [[0.8, 1.28], [1.5, 1.28], [2.2, 1.28], [2.9, 1.28], [1.0, 2
 export const DESKS = [4.75, 8.7, 2.75, 10.6], DESK_Y = 9.72, PASS = 9.12, ENTRY = 7.1, FRONT = 10.4, STREET = 13.7;
 export const PR_X = [5.35, 6.58], IS_X = [8.75, 9.65], FIX_X = [12.2, 13.4], FIX_BOX = [11.7, 12.9], DOOR = { pr: 4.25, is: 7.85, fix: 10.85 };
 /** The wall board: three columns, and the place to stand in front of each. */
-export const COL = [4.48, 5.32, 6.16], AT_WALL = 0.75, WAITS = ['리뷰 칸', '수정 칸', '머지 칸'];
+export const COL = [4.48, 5.32, 6.16], AT_WALL = 0.75, WAITS = [words('Review', '리뷰'), words('Fix', '수정'), words('Merge', '머지')];
 
 export const px = (x: number, y: number) => Math.round((472 + (x - y) * 43.3) * 10) / 10;
 export const py = (x: number, y: number, z: number) => Math.round((201 + (x + y) * 25 - z * 50) * 10) / 10;
@@ -31,3 +32,4 @@ export const LOOK = [['#ECEAE3', '#D3D1C9', '#3A302A'], ['#5B6468', '#474F53', '
 export const CI_LAMP = { off: '#BBC0BD', run: '#E2B95C', ok: '#7FA67B', bad: '#C04A38' };
 export const MACHINE_LAMP = { off: '#8A9194', run: '#E9CF95', ok: '#8DB08A', bad: '#C04A38' };
 export const DOCK = { charge: '#A9C49B', empty: '#6D757A' };
+export const ROOMS = { charge: words('Charging', '충전실'), pr: words('PR review', 'PR 검수실'), issue: words('Issue desk', '이슈 접수대'), fix: words('Repair', '수리실'), line: words('Packing line', '포장 라인'), ship: words('Shipping', '출고장') };

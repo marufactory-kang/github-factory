@@ -2,6 +2,7 @@
 import { config } from './config.ts';
 import type { Pull, Repo, Run, RunState, StepState } from '../shared/types.ts';
 import { targetInput } from '../shared/order.ts';
+import { words, type Words } from '../shared/text.ts';
 import { gh, GitHubError } from './github.ts';
 import { judge, type Review } from './pulls.ts';
 import type { Session } from './session.ts';
@@ -20,7 +21,7 @@ const stateOf = (r: Pick<ApiRun, 'status' | 'conclusion'>): RunState =>
 const worst = (all: RunState[]): RunState => (['bad', 'cancelled', 'running', 'waiting', 'queued'] as const).find((s) => all.includes(s)) ?? 'ok';
 const merge = (all: StepState[][]): StepState[] => [0, 1, 2, 3].map((k) => (['bad', 'run', 'wait', 'ok', 'skip'] as const).find((s) => all.some((a) => a[k] === s)) ?? 'none');
 
-export type Say = (repo: SavedRepo, text: string, bad?: boolean, at?: string) => void;
+export type Say = (repo: SavedRepo, text: Words, bad?: boolean, at?: string) => void;
 
 export class Watch {
   saved: SavedRepo;
@@ -28,6 +29,8 @@ export class Watch {
   /** When to look again, in milliseconds. */
   due = 0;
   busy = false;
+  /** GitHub did not accept the token of the last look. */
+  refused = false;
   runs: ApiRun[] = [];
   private say: Say;
   private files = new Map<string, { wf: Workflow | null; id: number }>();
@@ -65,11 +68,13 @@ export class Watch {
       for (const k of this.reviews.keys()) if (!open.some((p) => p.number === k)) this.reviews.delete(k);
       for (const k of this.jobs.keys()) if (!workflow_runs.some((r) => r.id === k)) this.jobs.delete(k);
       if (old.ready) await this.tell(s, old, next); else this.recall(next);
-      this.view = next;
+      this.view = next; this.refused = false;
     } catch (e) {
-      const why = e instanceof GitHubError ? (e.status === 404 ? '저장소를 찾을 수 없음' : e.status === 403 || e.status === 429 ? 'GitHub 요청 한도에 걸림' : `GitHub 오류 ${e.status}`) : 'GitHub에 연결할 수 없음';
+      const limited = e instanceof GitHubError && (e.status === 403 || e.status === 429);
+      const why = e instanceof GitHubError ? (e.status === 404 ? words('Repository not found', '저장소를 찾을 수 없음') : limited ? words('GitHub rate limit reached', 'GitHub 요청 한도에 걸림') : words(`GitHub error ${e.status}`, `GitHub 오류 ${e.status}`)) : words('Cannot reach GitHub', 'GitHub에 연결할 수 없음');
+      this.refused = e instanceof GitHubError && e.status === 401;
       this.view = { ...this.view, error: why };
-      this.due = Date.now() + (why.includes('한도') ? 5 * MIN : 30_000);
+      this.due = Date.now() + (limited ? 5 * MIN : 30_000);
       return before !== JSON.stringify(this.view);
     }
     const hot = this.view.runs.some((r) => active(r.state)) || this.view.pulls.some((p) => p.status === 'ci');
@@ -138,34 +143,36 @@ export class Watch {
 
   // ---- the work log
   private recall(v: Repo) {
-    v.runs.filter((r) => !active(r.state) && !(r.kind === 'ci' && r.pr)).sort((a, b) => a.at.localeCompare(b.at)).slice(-2).forEach((r) => this.say(this.saved, this.words(r), r.state !== 'ok', r.at));
+    v.runs.filter((r) => !active(r.state) && !(r.kind === 'ci' && r.pr)).sort((a, b) => a.at.localeCompare(b.at)).slice(-2).forEach((r) => this.say(this.saved, this.ended(r), r.state !== 'ok', r.at));
   }
-  private words(r: Run) {
-    const end = r.state === 'ok' ? '완료' : r.state === 'cancelled' ? '취소' : '실패';
-    return r.kind === 'deploy' ? `${r.target ? `${r.target} ` : ''}배포 ${end}` : `${r.pr ? `#${r.pr} ` : r.ref ? `${r.ref} ` : ''}테스트 ${r.state === 'ok' ? '통과' : end}`;
+  private ended(r: Run): Words {
+    const [en, ko] = r.state === 'ok' ? ['finished', '완료'] : r.state === 'cancelled' ? ['cancelled', '취소'] : ['failed', '실패'];
+    if (r.kind === 'deploy') { const to = r.target ? `${r.target} ` : ''; return words(to ? `${to}deploy ${en}` : `Deploy ${en}`, `${to}배포 ${ko}`); }
+    const of = r.pr ? `#${r.pr} ` : r.ref ? `${r.ref} ` : '';
+    return words(`${of}${of ? 'tests' : 'Tests'} ${r.state === 'ok' ? 'passed' : en}`, `${of}테스트 ${r.state === 'ok' ? '통과' : ko}`);
   }
   private async tell(s: Session, a: Repo, b: Repo) {
-    const say = (t: string, bad = false) => this.say(this.saved, t, bad);
+    const say = (t: Words, bad = false) => this.say(this.saved, t, bad);
     for (const p of b.pulls) {
       const old = a.pulls.find((x) => x.n === p.n);
-      if (!old) say(`#${p.n} 열림`);
-      else if (old.status !== p.status) { if (p.status === 'fix') say(`#${p.n} 변경 요청`); if (p.status === 'merge') say(`#${p.n} 승인`); }
-      if (old && old.round < p.round) say(`#${p.n} 수정 커밋`);
+      if (!old) say(words(`#${p.n} opened`, `#${p.n} 열림`));
+      else if (old.status !== p.status) { if (p.status === 'fix') say(words(`#${p.n} changes requested`, `#${p.n} 변경 요청`)); if (p.status === 'merge') say(words(`#${p.n} approved`, `#${p.n} 승인`)); }
+      if (old && old.round < p.round) say(words(`#${p.n} new commits`, `#${p.n} 수정 커밋`));
     }
     for (const p of a.pulls) if (!b.pulls.some((x) => x.n === p.n)) {
       const now = await gh<{ merged_at: string | null; draft?: boolean }>(s, `${this.path}/pulls/${p.n}`).catch(() => null);
-      say(`#${p.n} ${now?.merged_at ? '머지' : now?.draft ? '초안으로 바뀜' : '닫힘'}`);
+      say(words(`#${p.n} ${now?.merged_at ? 'merged' : now?.draft ? 'back to draft' : 'closed'}`, `#${p.n} ${now?.merged_at ? '머지' : now?.draft ? '초안으로 바뀜' : '닫힘'}`));
     }
     for (const r of b.runs) {
       const old = a.runs.find((x) => x.key === r.key), again = !!old && old.attempt < r.attempt;
       if (!old || again) {
-        if (again) say(r.kind === 'deploy' ? '배포 다시 실행' : '테스트 다시 실행');
-        else if (r.kind === 'deploy') say(`${r.target ? `${r.target} ` : ''}배포 시작`);
-        else if (!r.pr) say(`${r.ref}에 푸시`);
+        if (again) say(r.kind === 'deploy' ? words('Deploy rerun', '배포 다시 실행') : words('Tests rerun', '테스트 다시 실행'));
+        else if (r.kind === 'deploy') say(r.target ? words(`${r.target} deploy started`, `${r.target} 배포 시작`) : words('Deploy started', '배포 시작'));
+        else if (!r.pr) say(words(`Push to ${r.ref}`, `${r.ref}에 푸시`));
       }
-      if (!active(r.state) && (!old || again || active(old.state))) say(this.words(r), r.state !== 'ok');
+      if (!active(r.state) && (!old || again || active(old.state))) say(this.ended(r), r.state !== 'ok');
     }
-    for (const n of b.issues) if (n > Math.max(0, ...a.issues) && !a.issues.includes(n)) say(`이슈 #${n} 접수`);
+    for (const n of b.issues) if (n > Math.max(0, ...a.issues) && !a.issues.includes(n)) say(words(`Issue #${n} received`, `이슈 #${n} 접수`));
   }
 
   /** GitHub run ids behind something the page calls failed. */

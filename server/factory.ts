@@ -1,28 +1,30 @@
 // Everyone who has the page open, the repositories being watched, and what each person may see of them.
 import type { LogLine, OrderForm, Person, Snapshot } from '../shared/types.ts';
 import { isEmptyPlan, isLinkOnly, planOf, targetOf } from '../shared/order.ts';
+import { words, type Text, type Words } from '../shared/text.ts';
 import { config } from './config.ts';
 import { forget, gh, GitHubError } from './github.ts';
-import type { Session } from './session.ts';
+import { endSession, type Session } from './session.ts';
 import { MAX_REPOS, store } from './store.ts';
 import { Watch } from './watch.ts';
 
 interface Line { send: (s: Snapshot) => void; end: () => void }
-interface Guest { session: Session; seat: number; say: string; admin: Set<number>; checkedAt: number; lines: Set<Line>; leaving?: NodeJS.Timeout }
-const SEATS = 4, RECHECK = 5 * 60_000;
+interface Guest { session: Session; seat: number; say: Text; /** Repositories this person is an admin of, and when GitHub last said so. */ admin: Map<number, number>; checkedAt: number; lines: Set<Line>; leaving?: NodeJS.Timeout }
+const SEATS = 4, RECHECK = 5 * 60_000, TRUST = 30 * 60_000;
 export class Refusal extends Error {
   status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  words: Words;
+  constructor(status: number, said: Words) { super(said.en); this.status = status; this.words = said; }
 }
-const refused = (e: unknown, words: Record<number, string>): never => {
-  if (e instanceof GitHubError) throw new Refusal(e.status === 401 ? 401 : 400, words[e.status] ?? `GitHub가 요청을 거절했습니다. ${e.message}`);
+const refused = (e: unknown, known: Record<number, Words>): never => {
+  if (e instanceof GitHubError) throw new Refusal(e.status === 401 ? 401 : 400, known[e.status] ?? words(`GitHub refused the request. ${e.message}`, `GitHub가 요청을 거절했습니다. ${e.message}`));
   throw e;
 };
 
 const guests = new Map<string, Guest>();
 const log: (LogLine & { repo: number | null })[] = [];
 let lineId = 0;
-const write = (name: string, text: string, repo: number | null, bad = false, at = new Date().toISOString()) => {
+const write = (name: string, text: Words, repo: number | null, bad = false, at = new Date().toISOString()) => {
   log.push({ id: ++lineId, at, name, text, bad, repo });
   log.sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id);
   log.length = Math.min(log.length, 200);
@@ -55,7 +57,7 @@ const broadcast = () => {
   queued = true;
   setImmediate(() => { queued = false; for (const [login, g] of guests) { const s = snapshot(login, g); g.lines.forEach((l) => l.send(s)); } });
 };
-const note = (login: string, repo: number, text: string) => {
+const note = (login: string, repo: number, text: Words) => {
   const g = guests.get(login);
   if (!g) return;
   g.say = text; saidAbout.set(login, repo); broadcast();
@@ -68,13 +70,17 @@ const isAdmin = async (s: Session, full: string) => {
     throw e;
   }
 };
-const recheck = async (g: Guest) => {
+const recheck = async (login: string, g: Guest) => {
   g.checkedAt = Date.now();
+  const asked = g.session;
+  let refusedToken = false;
   await Promise.all(store.repos().map(async (r) => {
-    const got = await isAdmin(g.session, r.full).catch(() => undefined);
-    if (got === undefined) return; // GitHub did not answer: keep what was known
-    if (got?.admin && got.id === r.id) { g.admin.add(r.id); store.rename(r.id, got.full); } else g.admin.delete(r.id);
+    const got = await isAdmin(g.session, r.full).catch((e: unknown) => { if (e instanceof GitHubError && e.status === 401) refusedToken = true; return undefined; });
+    if (got === undefined) { if (Date.now() - (g.admin.get(r.id) ?? 0) > TRUST) g.admin.delete(r.id); return; } // no answer: keep what was known, for a while
+    if (got?.admin && got.id === r.id) { g.admin.set(r.id, Date.now()); store.rename(r.id, got.full); } else g.admin.delete(r.id);
   }));
+  // GitHub no longer accepts the token: it was revoked or has run out. A newer sign-in may have replaced it meanwhile.
+  if (refusedToken && g.session.token === asked.token) { endSession(asked); g.admin.clear(); if (guests.get(login) === g) factory.leave(login); }
 };
 
 export const factory = {
@@ -82,14 +88,14 @@ export const factory = {
   async join(session: Session, line: Line): Promise<() => void> {
     const login = session.login;
     let g = guests.get(login);
-    if (g) { clearTimeout(g.leaving); g.leaving = undefined; g.session = session; } else {
+    if (g) { clearTimeout(g.leaving); g.leaving = undefined; if (g.session.token !== session.token) g.checkedAt = 0; g.session = session; } else {
       const seat = Array.from({ length: SEATS }, (_, i) => i).find((i) => ![...guests.values()].some((x) => x.seat === i)) ?? -1;
-      g = { session, seat, say: '', admin: new Set(), checkedAt: 0, lines: new Set() };
-      guests.set(login, g); write(login, '접속', null);
+      g = { session, seat, say: '', admin: new Map(), checkedAt: 0, lines: new Set() };
+      guests.set(login, g); write(login, words('arrived', '접속'), null);
     }
     const guest = g;
     guest.lines.add(line);
-    if (Date.now() - guest.checkedAt > 10_000) await recheck(guest);
+    if (Date.now() - guest.checkedAt > 10_000) await recheck(login, guest);
     for (const r of store.repos()) if (guest.admin.has(r.id)) watch(r.id).poke();
     broadcast();
     return () => {
@@ -101,21 +107,21 @@ export const factory = {
   leave(login: string) {
     const g = guests.get(login);
     if (!g) return;
-    clearTimeout(g.leaving); guests.delete(login); g.lines.forEach((l) => l.end()); forget(login); write(login, '나감', null); broadcast();
+    clearTimeout(g.leaving); guests.delete(login); g.lines.forEach((l) => l.end()); forget(login); write(login, words('left', '나감'), null); broadcast();
   },
   renew(session: Session) { const g = guests.get(session.login); if (g) g.session = session; },
 
   async register(s: Session, name: string) {
     const full = name.trim().replace(/^https:\/\/github\.com\//, '').replace(/(\.git)?\/?$/, '');
-    if (!/^[\w.-]+\/[\w.-]+$/.test(full)) throw new Refusal(400, 'owner/repo 형식으로 입력해 주세요.');
+    if (!/^[\w.-]+\/[\w.-]+$/.test(full)) throw new Refusal(400, words('Enter it as owner/repo.', 'owner/repo 형식으로 입력해 주세요.'));
     const got = await isAdmin(s, full).catch((e: unknown) => refused(e, {}));
-    if (!got) throw new Refusal(400, '저장소를 찾을 수 없습니다. 이름과 접근 권한을 확인해 주세요.');
-    if (!got.admin) throw new Refusal(403, '내가 admin인 저장소만 등록할 수 있습니다.');
+    if (!got) throw new Refusal(400, words('Repository not found. Check the name and your access to it.', '저장소를 찾을 수 없습니다. 이름과 접근 권한을 확인해 주세요.'));
+    if (!got.admin) throw new Refusal(403, words('You can only add repositories you are an admin of.', '내가 admin인 저장소만 등록할 수 있습니다.'));
     if (!store.repos().some((r) => r.id === got.id)) {
-      if (store.repos().length >= MAX_REPOS) throw new Refusal(400, `저장소는 ${MAX_REPOS}개까지 등록할 수 있습니다.`);
-      store.addRepo(got.id, got.full); write(got.full.split('/')[1]!, '담당자 배치', got.id);
+      if (store.repos().length >= MAX_REPOS) throw new Refusal(400, words(`You can add up to ${MAX_REPOS} repositories.`, `저장소는 ${MAX_REPOS}개까지 등록할 수 있습니다.`));
+      store.addRepo(got.id, got.full); write(got.full.split('/')[1]!, words('robot assigned', '담당자 배치'), got.id);
     }
-    await Promise.all([...guests.values()].map(recheck));
+    await Promise.all([...guests].map(([login, g]) => recheck(login, g)));
     watch(got.id).poke(); broadcast();
     return { id: got.id };
   },
@@ -124,13 +130,13 @@ export const factory = {
     const { saved } = await this.allowed(s, id);
     store.removeRepo(id); watches.delete(id);
     for (let i = log.length - 1; i >= 0; i--) if (log[i]!.repo === id) log.splice(i, 1);
-    write(saved.full.split('/')[1]!, `등록 해제 (${s.login})`, id);
+    write(saved.full.split('/')[1]!, words(`removed (${s.login})`, `등록 해제 (${s.login})`), id);
     broadcast();
   },
   /** Permission is asked anew for everything that changes something. */
   async allowed(s: Session, id: number) {
     const repo = store.repos().find((r) => r.id === id), got = repo && (await isAdmin(s, repo.full).catch((e: unknown) => refused(e, {})));
-    if (!got?.admin || got.id !== id || !store.repos().includes(repo!)) throw new Refusal(404, '이 저장소를 볼 권한이 없습니다.');
+    if (!got?.admin || got.id !== id || !store.repos().includes(repo!)) throw new Refusal(404, words('You do not have access to this repository.', '이 저장소를 볼 권한이 없습니다.'));
     return watch(id);
   },
   async form(s: Session, id: number, ref?: string): Promise<OrderForm> {
@@ -142,28 +148,28 @@ export const factory = {
   },
   async deploy(s: Session, id: number, order: { workflow: number; ref: string; values: Record<string, string> }) {
     const w = await this.allowed(s, id), form = await this.form(s, id, order.ref), wf = form.workflows.find((x) => x.id === order.workflow);
-    if (!wf) throw new Refusal(400, '이 브랜치에는 직접 실행할 수 있는 워크플로가 없습니다.');
+    if (!wf) throw new Refusal(400, words('This branch has no workflow that can be started by hand.', '이 브랜치에는 직접 실행할 수 있는 워크플로가 없습니다.'));
     const values: Record<string, string> = {};
     for (const i of wf.inputs) {
       const v = order.values[i.key] ?? i.def;
-      if (i.type === 'choice' && !i.options.includes(v)) throw new Refusal(400, `${i.label} 값을 다시 골라 주세요.`);
-      if (i.type === 'boolean' && v !== 'true' && v !== 'false') throw new Refusal(400, `${i.label} 값을 다시 골라 주세요.`);
-      if (i.required && !v) throw new Refusal(400, `${i.label} 값을 입력해 주세요.`);
+      if (i.type === 'choice' && !i.options.includes(v)) throw new Refusal(400, words(`Choose ${i.label} again.`, `${i.label} 값을 다시 골라 주세요.`));
+      if (i.type === 'boolean' && v !== 'true' && v !== 'false') throw new Refusal(400, words(`Choose ${i.label} again.`, `${i.label} 값을 다시 골라 주세요.`));
+      if (i.required && !v) throw new Refusal(400, words(`Fill in ${i.label}.`, `${i.label} 값을 입력해 주세요.`));
       values[i.key] = v;
     }
     const plan = planOf(wf, values, form), target = targetOf(wf, values);
-    if (isEmptyPlan(plan)) throw new Refusal(400, '배포할 내용이 없습니다. 항목을 하나 이상 켜 주세요.');
+    if (isEmptyPlan(plan)) throw new Refusal(400, words('There is nothing to deploy. Turn on at least one option.', '배포할 내용이 없습니다. 항목을 하나 이상 켜 주세요.'));
     const got = await gh<{ workflow_run_id?: number } | null>(s, `${w.path}/actions/workflows/${wf.id}/dispatches`, { method: 'POST', body: { ref: order.ref, inputs: values } })
-      .catch((e: unknown) => refused(e, { 403: 'GitHub가 실행을 거절했습니다. 저장소 권한이나 조직의 OAuth 앱 허용 설정을 확인해 주세요.' }));
+      .catch((e: unknown) => refused(e, { 403: words('GitHub refused to start it. Check your access to the repository and whether the organization allows this OAuth app.', 'GitHub가 실행을 거절했습니다. 저장소 권한이나 조직의 OAuth 앱 허용 설정을 확인해 주세요.') }));
     if (got?.workflow_run_id) store.addOrder({ run: got.workflow_run_id, target, linkOnly: isLinkOnly(plan) });
-    note(s.login, id, `${target ? `${target} ` : ''}배포 요청`);
+    note(s.login, id, target ? words(`${target} deploy requested`, `${target} 배포 요청`) : words('Deploy requested', '배포 요청'));
     [500, 2500, 5000].forEach((ms) => setTimeout(() => w.poke(), ms).unref());
   },
   async rerun(s: Session, id: number, key: string) {
     const w = await this.allowed(s, id), ids = w.failedRuns(key);
-    if (!ids.length) throw new Refusal(400, '다시 실행할 실패가 없습니다. 이미 다시 실행했을 수 있습니다.');
+    if (!ids.length) throw new Refusal(400, words('There is no failure to rerun. It may have been rerun already.', '다시 실행할 실패가 없습니다. 이미 다시 실행했을 수 있습니다.'));
     for (const run of ids) await gh(s, `${w.path}/actions/runs/${run}/rerun-failed-jobs`, { method: 'POST' }).catch((e: unknown) => refused(e, {}));
-    note(s.login, id, '다시 실행 요청');
+    note(s.login, id, words('Rerun requested', '다시 실행 요청'));
     [500, 2500, 5000].forEach((ms) => setTimeout(() => w.poke(), ms).unref());
   },
   /** Demo only: look right away instead of waiting for the next round. */
@@ -172,12 +178,12 @@ export const factory = {
 
 // ---- the round: one look at a time per repository, borrowed from anyone signed in who is an admin of it
 const round = () => {
-  for (const g of guests.values()) if (Date.now() - g.checkedAt > RECHECK) void recheck(g).then(broadcast);
+  for (const [login, g] of guests) if (Date.now() - g.checkedAt > RECHECK) void recheck(login, g).then(broadcast);
   for (const r of store.repos()) {
     const w = watch(r.id), who = [...guests.values()].find((g) => g.admin.has(r.id));
     if (!who || w.busy || Date.now() < w.due) continue;
     w.busy = true;
-    void w.look(who.session).then((changed) => { if (changed) broadcast(); }).finally(() => { w.busy = false; });
+    void w.look(who.session).then((changed) => { if (w.refused) who.checkedAt = 0; if (changed) broadcast(); }).finally(() => { w.busy = false; });
   }
 };
 setInterval(round, 500).unref();

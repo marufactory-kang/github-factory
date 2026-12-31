@@ -2,10 +2,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve } from 'node:path';
+import { words } from '../shared/text.ts';
 import { config } from './config.ts';
 import { factory, Refusal } from './factory.ts';
 import { freshen, GitHubError, openSession, revoke } from './github.ts';
-import { seal, unseal, type Session } from './session.ts';
+import { endSession, isLive, seal, unseal, type Session } from './session.ts';
 
 const SECURE = config.appUrl.startsWith('https:'), WEEK = 7 * 24 * 3600, CALLBACK = `${config.appUrl}/auth/callback`;
 const cookie = (name: string, value: string, age: number) => `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${SECURE ? '; Secure' : ''}`;
@@ -14,15 +15,15 @@ const json = (res: ServerResponse, status: number, body: unknown) => { res.write
 const go = (res: ServerResponse, to: string, cookies: string[] = []) => { res.writeHead(302, { location: to, 'set-cookie': cookies, 'cache-control': 'no-store' }); res.end(); };
 const bodyOf = async (req: IncomingMessage): Promise<Record<string, unknown>> => {
   let text = '';
-  for await (const part of req) { text += part; if (text.length > 100_000) throw new Refusal(413, '요청이 너무 큽니다.'); }
-  try { const v: unknown = JSON.parse(text || '{}'); return v && typeof v === 'object' ? (v as Record<string, unknown>) : {}; } catch { throw new Refusal(400, '요청을 읽을 수 없습니다.'); }
+  for await (const part of req) { text += part; if (text.length > 100_000) throw new Refusal(413, words('The request is too large.', '요청이 너무 큽니다.')); }
+  try { const v: unknown = JSON.parse(text || '{}'); return v && typeof v === 'object' ? (v as Record<string, unknown>) : {}; } catch { throw new Refusal(400, words('The request could not be read.', '요청을 읽을 수 없습니다.')); }
 };
 
 /** The caller's session, renewed if needed. A renewed one goes back out as a cookie. */
 const signedIn = async (req: IncomingMessage, res: ServerResponse): Promise<Session> => {
   const old = unseal<Session>(cookieOf(req, 'factory'), config.secret);
-  if (!old) throw new Refusal(401, '로그인이 필요합니다.');
-  const s = await freshen(old).catch((e: unknown) => { throw e instanceof GitHubError ? new Refusal(401, '로그인이 만료됐습니다.') : e; });
+  if (!isLive(old)) throw new Refusal(401, words('Please sign in.', '로그인이 필요합니다.'));
+  const s = await freshen(old).catch((e: unknown) => { throw e instanceof GitHubError ? new Refusal(401, words('Your sign-in has expired.', '로그인이 만료됐습니다.')) : e; });
   if (s !== old) { res.setHeader('set-cookie', cookie('factory', seal(s, config.secret), WEEK)); factory.renew(s); }
   return s;
 };
@@ -39,21 +40,21 @@ const auth = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     if (url.searchParams.get('error')) return go(res, '/?login=cancelled', [clear]);
     if (!tried || !code || url.searchParams.get('state') !== tried.state) return go(res, '/?login=failed', [clear]);
     try {
-      const s = await openSession(code, tried.verifier, CALLBACK);
+      const s = await openSession(code, tried.verifier, CALLBACK, WEEK * 1000);
       return go(res, '/?login=done', [clear, cookie('factory', seal(s, config.secret), WEEK)]);
     } catch (e) { console.error('login failed:', e instanceof Error ? e.message : e); return go(res, '/?login=failed', [clear]); }
   }
-  json(res, 404, { error: '없는 주소입니다.' });
+  json(res, 404, { error: words('There is nothing at this address.', '없는 주소입니다.') });
 };
 
 const api = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
   // Only this page may ask for changes.
-  if (req.method !== 'GET' && req.headers.origin !== config.appUrl) throw new Refusal(403, '허용되지 않은 요청입니다.');
+  if (req.method !== 'GET' && req.headers.origin !== config.appUrl) throw new Refusal(403, words('This request is not allowed.', '허용되지 않은 요청입니다.'));
   const s = await signedIn(req, res), path = url.pathname, repo = /^\/api\/repos\/(\d+)\/(form|deploy|rerun|remove)$/.exec(path);
   if (req.method === 'GET' && path === '/api/me') return json(res, 200, { login: s.login });
   if (req.method === 'POST' && path === '/api/ping') return json(res, 200, {});
   if (req.method === 'POST' && path === '/api/logout') {
-    factory.leave(s.login); void revoke(s);
+    endSession(s); factory.leave(s.login); void revoke(s);
     res.setHeader('set-cookie', cookie('factory', '', 0));
     return json(res, 200, {});
   }
@@ -86,15 +87,17 @@ const api = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     await fetch(`${config.apiUrl}/demo`, { method: 'POST', body: JSON.stringify(await bodyOf(req)) }); factory.pokeAll();
     return json(res, 200, {});
   }
-  json(res, 404, { error: '없는 주소입니다.' });
+  json(res, 404, { error: words('There is nothing at this address.', '없는 주소입니다.') });
 };
 
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 const DIST = resolve('dist');
 const files = (_req: IncomingMessage, res: ServerResponse, url: URL) => {
-  const asked = join(DIST, normalize(decodeURIComponent(url.pathname))), page = join(DIST, 'index.html');
+  let path = '/';
+  try { path = decodeURIComponent(url.pathname); } catch { throw new Refusal(400, words('The address could not be read.', '주소를 읽을 수 없습니다.')); }
+  const asked = join(DIST, normalize(path)), page = join(DIST, 'index.html');
   const file = asked.startsWith(`${DIST}/`) && extname(asked) && existsSync(asked) ? asked : page;
-  if (!existsSync(file)) return json(res, 503, { error: '먼저 npm run build를 실행해 주세요.' });
+  if (!existsSync(file)) return json(res, 503, { error: words('Run npm run build first.', '먼저 npm run build를 실행해 주세요.') });
   res.writeHead(200, {
     'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin', 'x-frame-options': 'DENY',
     'cache-control': file === page ? 'no-cache' : 'public, max-age=31536000, immutable',
@@ -104,10 +107,15 @@ const files = (_req: IncomingMessage, res: ServerResponse, url: URL) => {
 };
 
 const server = createServer();
-const vite = config.production ? null : await (await import('vite')).createServer({ configFile: 'vite.config.ts', server: { middlewareMode: true, hmr: { server } } });
+const vite = config.production ? null : await (await import('vite')).createServer({
+  configFile: 'vite.config.ts',
+  configLoader: 'native', // the default writes a temporary module, which node --watch takes for a change: it would restart for ever
+  server: { middlewareMode: true, hmr: { server } },
+});
 server.on('request', (req, res) => {
-  const url = new URL(req.url ?? '/', config.appUrl);
   const run = async () => {
+    const url = URL.parse(req.url ?? '/', config.appUrl);
+    if (!url) throw new Refusal(400, words('The address could not be read.', '주소를 읽을 수 없습니다.'));
     if (url.pathname.startsWith('/auth/')) return auth(req, res, url);
     if (url.pathname.startsWith('/api/')) return api(req, res, url);
     if (vite) return vite.middlewares(req, res);
@@ -115,8 +123,8 @@ server.on('request', (req, res) => {
   };
   run().catch((e: unknown) => {
     if (res.headersSent) return res.end();
-    if (e instanceof Refusal) return json(res, e.status, { error: e.message });
-    console.error(e); json(res, 500, { error: '서버에서 문제가 생겼습니다. 잠시 뒤 다시 시도해 주세요.' });
+    if (e instanceof Refusal) return json(res, e.status, { error: e.words });
+    console.error(e); json(res, 500, { error: words('Something went wrong on the server. Try again in a moment.', '서버에서 문제가 생겼습니다. 잠시 뒤 다시 시도해 주세요.') });
   });
 });
 server.listen(config.port, config.host, () => console.log(`GitHub Factory: ${config.appUrl}${config.demo ? ' (데모)' : ''}`));

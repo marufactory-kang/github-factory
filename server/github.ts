@@ -1,4 +1,5 @@
 import { config } from './config.ts';
+import { randomUUID } from 'node:crypto';
 import type { Session } from './session.ts';
 
 export class GitHubError extends Error {
@@ -47,10 +48,10 @@ const askToken = async (body: Record<string, string>) => {
   if (!got.access_token) throw new GitHubError(401, got.error ?? 'no token');
   return { token: got.access_token, ...(got.refresh_token ? { refresh: got.refresh_token } : {}), ...(got.expires_in ? { until: Date.now() + got.expires_in * 1000 } : {}) };
 };
-export const openSession = async (code: string, verifier: string, redirect: string): Promise<Session> => {
+export const openSession = async (code: string, verifier: string, redirect: string, lasts: number): Promise<Session> => {
   const t = await askToken({ code, code_verifier: verifier, redirect_uri: redirect });
   const me = await gh<{ login: string }>({ login: '', token: t.token }, '/user', {});
-  return { login: me.login, ...t };
+  return { login: me.login, id: randomUUID(), ends: Date.now() + lasts, ...t };
 };
 
 // A refresh token works once, so tabs that ask at the same moment share one answer.
@@ -60,15 +61,17 @@ export const freshen = (s: Session): Promise<Session> => {
   if (!s.refresh || !s.until || s.until - Date.now() > 20 * 60_000) return Promise.resolve(s);
   const key = s.refresh, going = renewing.get(key);
   if (going) return going;
-  const next = askToken({ grant_type: 'refresh_token', refresh_token: key }).then((t) => ({ login: s.login, ...t }));
+  const next = askToken({ grant_type: 'refresh_token', refresh_token: key }).then((t) => ({ login: s.login, id: s.id, ends: s.ends, ...t }));
   renewing.set(key, next);
   next.then(() => setTimeout(() => renewing.delete(key), 60_000).unref(), () => renewing.delete(key));
   return next;
 };
 export const revoke = async (s: Session) => {
-  await fetch(`${config.apiUrl}/applications/${config.clientId}/token`, {
+  const send = () => fetch(`${config.apiUrl}/applications/${config.clientId}/token`, {
     method: 'DELETE', signal: AbortSignal.timeout(5000),
     headers: { accept: 'application/vnd.github+json', 'user-agent': 'github-factory', authorization: `Basic ${Buffer.from(`${config.clientId}:${config.clientSecret}`).toString('base64')}` },
     body: JSON.stringify({ access_token: s.token }),
-  }).catch(() => {});
+  }).then((r) => (r.ok || r.status === 404 || r.status === 422 ? '' : String(r.status)), () => 'no answer'); // 404, 422: already gone
+  const failed = (await send()) && (await send());
+  if (failed) console.error('could not revoke a token at sign-out:', failed);
 };

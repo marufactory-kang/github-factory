@@ -3,12 +3,20 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 
 export interface Session {
   login: string;
+  id: string;
+  /** Milliseconds; signing in again is needed after this, whatever happens to the token. */
+  ends: number;
   token: string;
   /** Present when GitHub hands out tokens that expire. */
   refresh?: string;
   /** Milliseconds; when the token stops working. */
   until?: number;
 }
+
+// A signed-out cookie may still be lying around somewhere. Its session stays refused until it would have ended anyway.
+const over = new Map<string, number>();
+export const endSession = (s: Session) => { over.forEach((ends, id) => { if (ends < Date.now()) over.delete(id); }); over.set(s.id, s.ends); };
+export const isLive = (s: Session | null): s is Session => !!s?.id && s.ends > Date.now() && !over.has(s.id);
 
 const keyOf = (secret: string, purpose: string) => createHash('sha256').update(`${purpose}\0${secret}`).digest();
 export const seal = (data: unknown, secret: string, purpose = 'session') => {

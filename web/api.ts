@@ -1,13 +1,16 @@
+import { words, type Text, type Words } from '../shared/text.ts';
 import type { OrderForm, OrderValues, Snapshot } from '../shared/types.ts';
 
+const FAILED = words('The request could not be handled.', '요청을 처리하지 못했습니다.');
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  words: Words;
+  constructor(status: number, said: Words) { super(said.en); this.status = status; this.words = said; }
 }
 const call = async <T>(path: string, body?: unknown): Promise<T> => {
-  const res = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => { throw new ApiError(0, '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도해 주세요.'); });
-  const got = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new ApiError(res.status, got.error ?? '요청을 처리하지 못했습니다.');
+  const res = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => { throw new ApiError(0, words('Cannot reach the server. Try again in a moment.', '서버에 연결할 수 없습니다. 잠시 뒤 다시 시도해 주세요.')); });
+  const got = (await res.json().catch(() => ({}))) as T & { error?: Words };
+  if (!res.ok) throw new ApiError(res.status, got.error ?? FAILED);
   return got;
 };
 export const api = {
@@ -31,4 +34,4 @@ export const listen = (on: { news: (s: Snapshot) => void; lost: (yes: boolean) =
   const beat = setInterval(() => void api.ping().catch(() => {}), 10 * 60_000); // keeps a token that expires alive
   return () => { clearInterval(beat); live.close(); };
 };
-export const messageOf = (e: unknown) => (e instanceof Error ? e.message : '요청을 처리하지 못했습니다.');
+export const messageOf = (e: unknown): Text => (e instanceof ApiError ? e.words : FAILED);

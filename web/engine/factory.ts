@@ -1,16 +1,18 @@
 // Moves the robots and people. The server says how things stand on GitHub; this walks the floor until the picture agrees.
 import { STATIONS, isProd } from '../../shared/order.ts';
 import type { Pull, PullStatus, Repo, Run, Snapshot, StepState } from '../../shared/types.ts';
-import { AT_WALL, BELT, BESIDE, CI_LAMP, COL, COME, CY, DECK, DESKS, DESK_Y, DOOR, ENTRY, FAR, FIX_BOX, FIX_X, FRONT, GAP, HALL, HOME, IS_X, LANE, MACHINE_LAMP, NEAR, PASS, PR_X, PULL, SPAN, ST, STREET, TABLE, WAITS, depth, lane, slot } from './world.ts';
+import { AT_WALL, BELT, BESIDE, CI_LAMP, COL, COME, CY, DECK, DESKS, DESK_Y, DOOR, ENTRY, FAR, FIX_BOX, FIX_X, FRONT, GAP, HALL, HOME, IS_X, LANE, MACHINE_LAMP, NEAR, PASS, PR_X, PULL, SPAN, ST, ROOMS, STREET, TABLE, WAITS, depth, lane, slot } from './world.ts';
+import { words, type Text, type Words } from '../../shared/text.ts';
+import { ANTIC_MS, DESK_ANTICS, DOCK_ANTICS, type Antic } from './antics.ts';
 import type { ParcelLook } from '../scene/Parcel.tsx';
 import { TONE } from './world.ts';
 
 type Face = '+x' | '-x' | '+y' | '-y';
-export interface Mover { x: number; y: number; z: number; zi: number; ms: number; face: Face; mode: 'idle' | 'stand' | 'walk' | 'carry' | 'work' | 'sit' }
+export interface Mover { x: number; y: number; z: number; zi: number; ms: number; face: Face; mode: 'idle' | 'stand' | 'walk' | 'carry' | 'work' | 'sit'; antic?: Antic | null }
 export interface Box { id: string; repo: number; key: string; x: number; y: number; z: number; zi: number; ms: number; stage: number; fail: boolean; target: string; linkOnly: boolean; latest: boolean; tone: string }
 export interface Worker extends Mover {
   id: number; i: number; name: string; tone: readonly [string, string];
-  door: number; kind: '' | 'deploy' | 'fail' | 'pr' | 'ci' | 'issue'; task: string; tool: boolean; paper: boolean;
+  door: number; kind: '' | 'deploy' | 'fail' | 'pr' | 'ci' | 'issue'; task: Text; tool: boolean; paper: boolean;
   /** The CI badge on the name tag. */
   ci: '' | 'run' | 'ok' | 'bad'; chip: string;
   failBox: Box | null; fixSpot: number; pending: number; q: Promise<void>;
@@ -23,7 +25,7 @@ export type Gate = 'wait' | 'out' | 'check' | 'in' | 'leave' | '';
 type Room = 'st' | 'pr' | 'is' | 'fix';
 
 const COLUMN: Record<string, number> = { review: 0, fix: 1, merge: 2 };
-const CHECKS = ['CI 체크아웃 중', 'CI 환경 준비하는 중', '의존성 설치하는 중', '테스트 돌리는 중'];
+const CHECKS = [words('CI: checking out', 'CI 체크아웃 중'), words('CI: setting up', 'CI 환경 준비하는 중'), words('Installing packages', '의존성 설치하는 중'), words('Running tests', '테스트 돌리는 중')];
 const over = (r?: Run) => !r || r.state === 'ok' || r.state === 'bad' || r.state === 'cancelled';
 const quiet = (r: Run) => over(r) && Date.now() - Date.parse(r.at) > 90_000;
 
@@ -206,6 +208,7 @@ export class Factory {
     this.others = s.people.filter((p) => p.login !== s.me && p.seat >= 0).map((p) => this.walker(p.login, p.seat, false));
     if (!s.repos.some((r) => r.id === this.selected)) this.selected = s.repos[0]?.id ?? 0;
     this.meetRepos();
+    void this.fidget(() => [this.me, ...this.others].filter((u) => this.idling(u)), DESK_ANTICS); void this.fidget(() => this.workers.filter((w) => this.idling(w)), DOCK_ANTICS);
     if (walk) void this.walkIn(); else if (!this.gate) this.cover = false;
   }
   private meet() {
@@ -246,7 +249,7 @@ export class Factory {
     if (last && over(last) && last.state !== 'ok' && spot >= 0) {
       const at = Math.max(0, last.steps.indexOf('bad')), b = this.box(w, last, Math.max(1, at)); this.hold.fix[spot] = true;
       Object.assign(b, { fail: true, x: FIX_BOX[spot]!, y: 2.42, z: TABLE, zi: 32 + spot }); this.boxes.push(b);
-      Object.assign(w, { failBox: b, fixSpot: spot, kind: 'fail', chip: b.target, x: FIX_X[spot]!, y: 1.45, door: DOOR.fix, zi: depth(FIX_X[spot]!, 1.45), mode: 'work', tool: true, task: '실패 로그 확인 중' });
+      Object.assign(w, { failBox: b, fixSpot: spot, kind: 'fail', chip: b.target, x: FIX_X[spot]!, y: 1.45, door: DOOR.fix, zi: depth(FIX_X[spot]!, 1.45), mode: 'work', tool: true, task: words('Reading the failure log', '실패 로그 확인 중') });
     }
     for (const p of r.pulls) this.papers.push({ repo: r.id, n: p.n, col: COLUMN[p.status] ?? -1, st: p.status === 'ci' ? 'new' : p.status, busy: false, tone: w.tone[0] });
   }
@@ -269,11 +272,28 @@ export class Factory {
     for (const n of [...r.issues].sort((a, b) => a - b)) if (n > w.lastIssue) { w.lastIssue = n; this.give(w, () => this.issue(w, n)); }
   }
 
+  // ---- passing the time
+  /** Free to fool about: charging, or at the desk with nothing just asked of GitHub. */
+  idling(m: Worker | Walker) { return 'login' in m ? m.mode === 'sit' && !this.snap?.people.find((p) => p.login === m.login)?.say : m.mode === 'idle' && !m.pending; }
+  /** One of them at a time does something for a moment, so the balloons never pile up. */
+  private async fidget(who: () => (Worker | Walker)[], antics: Antic[]) {
+    const pick = <T>(list: T[], last?: T) => { const rest = list.length > 1 ? list.filter((x) => x !== last) : list; return rest[Math.floor(Math.random() * rest.length)]!; };
+    let last: Worker | Walker | undefined, before: Antic | undefined;
+    for (;;) {
+      await this.sleep(900 + Math.random() * 2200);
+      const free = this.gate || this.still || this.hush ? [] : who();
+      if (!free.length) continue;
+      const m = (last = pick(free, last)); m.antic = before = pick(antics, before); this.up();
+      await this.sleep(ANTIC_MS);
+      m.antic = null; this.up();
+    }
+  }
+
   // ---- one robot, one job at a time
   private give(w: Worker, job: () => Promise<void>) {
     w.pending++;
     w.q = w.q.then(async () => {
-      if (w.mode === 'idle') { Object.assign(w, { mode: 'stand', task: '작업 요청 확인 중' }); this.up(); await this.sleep(900); }
+      if (w.mode === 'idle') { Object.assign(w, { mode: 'stand', task: words('Checking the request', '작업 요청 확인 중') }); this.up(); await this.sleep(900); }
       await job(); w.pending--;
       if (!w.pending) await this.rest(w);
     });
@@ -282,8 +302,8 @@ export class Factory {
     Object.assign(w, { ci: '', chip: w.failBox?.target ?? '' });
     if (w.failBox) {
       w.kind = 'fail';
-      if (Math.hypot(w.x - FIX_X[w.fixSpot]!, w.y - 1.45) > 0.05) { w.task = '수리실로 돌아가는 중'; await this.go(w, FIX_X[w.fixSpot]!, 1.45, DOOR.fix); }
-      if (!w.pending) Object.assign(w, { face: '+y', mode: 'work', tool: true, task: '실패 로그 확인 중' });
+      if (Math.hypot(w.x - FIX_X[w.fixSpot]!, w.y - 1.45) > 0.05) { w.task = words('Going back to repair', '수리실로 돌아가는 중'); await this.go(w, FIX_X[w.fixSpot]!, 1.45, DOOR.fix); }
+      if (!w.pending) Object.assign(w, { face: '+y', mode: 'work', tool: true, task: words('Reading the failure log', '실패 로그 확인 중') });
     } else {
       Object.assign(w, { kind: '', task: '' });
       const [x, y] = HOME[w.i]!; await this.go(w, x, y, x);
@@ -326,21 +346,21 @@ export class Factory {
   private seat(ci: boolean) { return this.take('pr', ci ? 0 : this.hold.pr[1] ? undefined : 1); }
   private away(w: Worker, k: number) { this.desks[k] = { on: false, mark: '' }; w.ci = ''; if (k === 0) this.tower = null; this.free('pr', k); }
   private async unhang(w: Worker, e: Paper) {
-    w.task = `PR #${e.n} 가지러 가는 중`;
+    w.task = words(`Fetching PR #${e.n}`, `PR #${e.n} 가지러 가는 중`);
     await this.go(w, COL[e.col]!, AT_WALL, DOOR.pr);
     Object.assign(w, { face: '-y', mode: 'stand' }); this.up(); await this.sleep(250);
     e.col = -1; w.paper = true; this.up(); await this.sleep(250);
   }
   private async hang(w: Worker, e: Paper, st: PullStatus) {
     const col = COLUMN[st]!;
-    Object.assign(w, { paper: true, task: `${WAITS[col]}으로 옮기는 중` });
+    Object.assign(w, { paper: true, task: words(`Moving it to ${WAITS[col]!.en}`, `${WAITS[col]!.ko} 칸으로 옮기는 중`) });
     if (w.y < 3.1 && w.door === DOOR.pr) { await this.step(w, w.x, AT_WALL, DECK); await this.step(w, COL[col]!, AT_WALL, DECK); } else await this.go(w, COL[col]!, AT_WALL, DOOR.pr);
     Object.assign(w, { face: '-y', mode: 'stand', paper: false }); Object.assign(e, { col, st }); this.up();
     await this.sleep(700);
   }
   /** Brings the sheet to a desk, from the wall or from outside. */
   private async lay(w: Worker, e: Paper, ci: boolean) {
-    w.task = `PR #${e.n} 확인하러 가는 중`;
+    w.task = words(`Going to check PR #${e.n}`, `PR #${e.n} 확인하러 가는 중`);
     const k = await this.seat(ci);
     if (e.col >= 0) { await this.unhang(w, e); await this.step(w, PR_X[k]!, AT_WALL, DECK); await this.step(w, PR_X[k]!, 1.45, DECK); } else if (w.y < 3.1 && w.door === DOOR.pr) await this.step(w, PR_X[k]!, 1.45, DECK); else { w.paper = true; await this.go(w, PR_X[k]!, 1.45, DOOR.pr); }
     this.desks[k] = { on: true, mark: '' }; Object.assign(w, { paper: false, face: '+y', mode: 'stand' }); this.up();
@@ -352,20 +372,20 @@ export class Factory {
     for (let p = this.pull(e); p && p.status !== e.st; p = this.pull(e)) {
       if (p.status === 'ci' || p.status === 'cifail') {
         const k = await this.lay(w, e, true), key = () => this.repo(e.repo)?.runs.find((r) => r.kind === 'ci' && r.pr === e.n)?.key ?? '';
-        const ok = await this.watch(w, `PR #${e.n}`, key, () => this.pull(e)?.status !== 'ci');
+        const ok = await this.watch(w, words(`PR #${e.n}`), key, () => this.pull(e)?.status !== 'ci');
         const now = this.pull(e)?.status; e.st = now === 'cifail' ? 'cifail' : 'ci';
         if (now === 'cifail') { this.desks[k]!.mark = 'bad'; this.up(); }
         await this.sleep(ok ? 1200 : 2000); this.away(w, k);
       } else if (p.status === 'review') { if (e.col >= 0) await this.unhang(w, e); await this.hang(w, e, 'review'); } else {
         const k = await this.lay(w, e, false), ok = p.status === 'merge';
-        Object.assign(w, { task: ok ? '승인 도장 찍는 중' : '변경 요청 표시하는 중', mode: 'work' }); this.up(); await this.sleep(900);
+        Object.assign(w, { task: ok ? words('Stamping the approval', '승인 도장 찍는 중') : words('Marking the changes', '변경 요청 표시하는 중'), mode: 'work' }); this.up(); await this.sleep(900);
         this.desks[k]!.mark = ok ? 'ok' : 'fix'; w.mode = 'stand'; this.up(); await this.sleep(1300);
         this.away(w, k); await this.hang(w, e, p.status);
       }
     }
     if (!this.pull(e)) {
       if (e.col >= 0) {
-        await this.unhang(w, e); w.task = '보관함에 넣는 중'; await this.step(w, 5.4, AT_WALL, DECK);
+        await this.unhang(w, e); w.task = words('Filing it away', '보관함에 넣는 중'); await this.step(w, 5.4, AT_WALL, DECK);
         Object.assign(w, { face: '-y', mode: 'stand' }); this.up(); await this.sleep(500); w.paper = false; this.up(); await this.sleep(700);
       }
       this.papers = this.papers.filter((x) => x !== e);
@@ -373,31 +393,31 @@ export class Factory {
     e.busy = false; this.up();
   }
   /** Stands by the signal tower until CI is done. Returns whether it passed. */
-  private async watch(w: Worker, what: string, key: () => string, done: () => boolean) {
+  private async watch(w: Worker, what: Words, key: () => string, done: () => boolean) {
     Object.assign(w, { face: '-y', mode: 'stand', ci: 'run' });
     while (!done()) {
       const r = this.run(w.id, key()); this.tower = { repo: w.id, key: key() };
-      w.task = r?.state === 'running' ? CHECKS[Math.max(0, r.steps.findLastIndex((s) => s === 'run'))]! : `${what} 테스트 시작 기다리는 중`;
+      w.task = r?.state === 'running' ? CHECKS[Math.max(0, r.steps.findLastIndex((s) => s === 'run'))]! : words(`${what.en}: waiting for tests`, `${what.ko} 테스트 시작 기다리는 중`);
       this.up(); await this.sleep(250);
     }
     this.tower = { repo: w.id, key: key() };
     const r = this.run(w.id, key()), ok = !r || r.state === 'ok' || !over(r);
-    Object.assign(w, { ci: ok ? 'ok' : 'bad', task: `${what} 테스트 ${ok ? '통과' : '실패'}` }); this.up();
+    Object.assign(w, { ci: ok ? 'ok' : 'bad', task: words(`${what.en}: tests ${ok ? 'passed' : 'failed'}`, `${what.ko} 테스트 ${ok ? '통과' : '실패'}`) }); this.up();
     return ok;
   }
   private async push(w: Worker, key: string) {
-    const what = `${this.run(w.id, key)?.ref ?? ''} 푸시`;
-    Object.assign(w, { kind: 'ci', task: `${what} 확인하러 가는 중` }); this.up();
+    const ref = this.run(w.id, key)?.ref ?? '', what = words(`${ref} push`, `${ref} 푸시`);
+    Object.assign(w, { kind: 'ci', task: words(`Going to check ${what.en}`, `${what.ko} 확인하러 가는 중`) }); this.up();
     const k = await this.seat(true);
     await this.go(w, PR_X[k]!, 1.45, DOOR.pr);
     const ok = await this.watch(w, what, () => key, () => over(this.run(w.id, key)));
     await this.sleep(ok ? 1200 : 2000); this.away(w, k);
   }
   private async issue(w: Worker, n: number) {
-    Object.assign(w, { kind: 'issue', task: `이슈 #${n} 받으러 가는 중` }); this.up();
+    Object.assign(w, { kind: 'issue', task: words(`Going to get issue #${n}`, `이슈 #${n} 받으러 가는 중`) }); this.up();
     const k = await this.take('is');
     await this.go(w, IS_X[k]!, 1.45, DOOR.is);
-    this.letters[k] = true; Object.assign(w, { face: '+y', mode: 'work', task: `이슈 #${n} 분류 중` }); this.up();
+    this.letters[k] = true; Object.assign(w, { face: '+y', mode: 'work', task: words(`Sorting issue #${n}`, `이슈 #${n} 분류 중`) }); this.up();
     await this.sleep(3600); this.letters[k] = false; this.free('is', k); this.up();
   }
 
@@ -416,37 +436,37 @@ export class Factory {
     const r = this.run(w.id, key);
     if (!r) return;
     if (w.failBox) { const old = w.failBox; this.boxes = this.boxes.filter((b) => b !== old); this.free('fix', w.fixSpot); Object.assign(w, { failBox: null, fixSpot: -1 }); }
-    Object.assign(w, { kind: 'deploy', chip: r.target, paper: true, task: '지시서 들고 가는 중' });
+    Object.assign(w, { kind: 'deploy', chip: r.target, paper: true, task: words('Bringing the order', '지시서 들고 가는 중') });
     await this.go(w, ST[0]! + BESIDE[0]!, LANE);
-    Object.assign(w, { face: '+y', mode: 'stand', task: '앞 상자 기다리는 중' }); this.up();
+    Object.assign(w, { face: '+y', mode: 'stand', task: words('Waiting for the next slot', '앞 상자 기다리는 중') }); this.up();
     await this.take('st', 0);
     const b = this.box(w, r); this.boxes.push(b); w.paper = false; this.up();
     await this.pack(w, b);
   }
   private async redo(w: Worker, key: string) {
     const b = w.failBox!, r = this.run(w.id, key);
-    Object.assign(w, { failBox: null, kind: 'deploy', task: '상자를 레일로 옮기는 중' }); b.fail = false;
+    Object.assign(w, { failBox: null, kind: 'deploy', task: words('Moving the box to the line', '상자를 레일로 옮기는 중') }); b.fail = false;
     await this.go(w, FIX_X[w.fixSpot]!, 1.45, DOOR.fix);
     this.free('fix', w.fixSpot); w.fixSpot = -1;
     await this.go(w, ST[0]! + BESIDE[0]!, LANE, 0, b);
-    if (this.hold.st[0]) { Object.assign(w, { mode: 'carry', task: '앞 상자 기다리는 중' }); this.up(); }
+    if (this.hold.st[0]) { Object.assign(w, { mode: 'carry', task: words('Waiting for the next slot', '앞 상자 기다리는 중') }); this.up(); }
     await this.take('st', 0);
     Object.assign(b, { ms: 260, x: ST[0], y: CY, z: BELT, zi: 80, stage: r && r.steps[1] === 'none' ? 3 : 1 }); Object.assign(w, { mode: 'stand', face: '+y' }); this.up(); await this.sleep(260);
     await this.pack(w, b);
   }
   private async ride(w: Worker, b: Box, x: number, off = 0.3) {
     const ms = this.span(Math.abs(x - b.x), 1.7);
-    Object.assign(w, { task: '레일 따라 이동 중', face: '+x', mode: 'walk', ms, x: x + off, zi: lane(w.y) + x + off }); Object.assign(b, { ms, x }); this.belt++;
+    Object.assign(w, { task: words('Moving down the line', '레일 따라 이동 중'), face: '+x', mode: 'walk', ms, x: x + off, zi: lane(w.y) + x + off }); Object.assign(b, { ms, x }); this.belt++;
     this.up(); await this.sleep(ms); this.belt--; w.face = '+y';
   }
   /** Moves the box along at the pace of the real run: a station is done when GitHub says so. */
   private async pack(w: Worker, b: Box) {
     const live = () => this.run(w.id, b.key), at = (k: number): StepState => live()?.steps[k] ?? 'ok', ended = () => over(live());
     const look = () => { const r = live(); if (r) { Object.assign(b, { target: r.target, linkOnly: r.linkOnly, latest: r.steps[4] === 'ok' || r.steps[4] === 'run' }); w.chip = r.target; } };
-    const doing = (k: number) => [at(1) === 'none' ? '저장소 파일 담는 중' : '상자 펴는 중', '코드 담는 중', '테이프로 봉하는 중', `${b.target || '서버'}${b.target ? ' 서버' : ''}로 올리는 중`, '링크 거는 중'][k]!;
+    const doing = (k: number) => [at(1) === 'none' ? words('Packing repository files', '저장소 파일 담는 중') : words('Unfolding the box', '상자 펴는 중'), words('Packing the code', '코드 담는 중'), words('Taping it shut', '테이프로 봉하는 중'), b.target ? words(`Uploading to ${b.target}`, `${b.target} 서버로 올리는 중`) : words('Uploading to the server', '서버로 올리는 중'), words('Linking the version', '링크 거는 중')][k]!;
     for (let k = 0; k < 5; k++) {
       if (k > 0) {
-        if (this.hold.st[k]) { Object.assign(w, { mode: 'stand', task: '앞 상자 기다리는 중' }); this.up(); }
+        if (this.hold.st[k]) { Object.assign(w, { mode: 'stand', task: words('Waiting for the next slot', '앞 상자 기다리는 중') }); this.up(); }
         await this.take('st', k);
         this.later(() => { b.zi = 80 + 2 * k; this.up(); }, this.span(k === 4 ? 0.85 : 0.45, 1.7));
         await this.ride(w, b, ST[k]!, BESIDE[k]);
@@ -454,11 +474,11 @@ export class Factory {
       }
       while (at(k) === 'wait' && !ended()) {
         const s = live()!.state;
-        Object.assign(w, { mode: 'stand', task: s === 'queued' ? 'GitHub 실행 순서 기다리는 중' : s === 'waiting' ? 'GitHub 승인 기다리는 중' : '앞 단계 기다리는 중' }); this.up(); await this.sleep(250);
+        Object.assign(w, { mode: 'stand', task: s === 'queued' ? words('Queued on GitHub', 'GitHub 실행 순서 기다리는 중') : s === 'waiting' ? words('Waiting for approval', 'GitHub 승인 기다리는 중') : words('Waiting for the step before', '앞 단계 기다리는 중') }); this.up(); await this.sleep(250);
       }
       look();
       if (at(k) === 'none') continue;
-      if (at(k) === 'skip' || at(k) === 'wait') { Object.assign(w, { mode: 'stand', task: `${STATIONS[k]} 건너뜀` }); this.up(); await this.sleep(700); b.stage = Math.max(b.stage, k + 1); continue; }
+      if (at(k) === 'skip' || at(k) === 'wait') { Object.assign(w, { mode: 'stand', task: words(`${STATIONS[k]!.en} skipped`, `${STATIONS[k]!.ko} 건너뜀`) }); this.up(); await this.sleep(700); b.stage = Math.max(b.stage, k + 1); continue; }
       Object.assign(w, { mode: 'work', task: doing(k) }); this.act[k] = true; this.lamp[k] = 'run'; this.up();
       await this.sleep(k === 3 ? 2000 : 1500); await this.until(() => at(k) !== 'run' || ended());
       this.act[k] = false; look();
@@ -467,26 +487,26 @@ export class Factory {
       this.later(() => { if (this.lamp[k] === 'ok') { this.lamp[k] = 'off'; this.up(); } }, 1600);
       this.up(); await this.sleep(350);
     }
-    if (!ended()) { Object.assign(w, { mode: 'stand', task: '마무리 기다리는 중' }); this.up(); await this.until(ended); }
+    if (!ended()) { Object.assign(w, { mode: 'stand', task: words('Waiting for it to finish', '마무리 기다리는 중') }); this.up(); await this.until(ended); }
     if (live() && live()!.state !== 'ok') return this.breakDown(w, b, 4);
     look(); b.stage = 5;
     this.later(() => { b.zi = 90; this.up(); }, this.span(0.45, 1.7));
     await this.ride(w, b, 10.42);
-    const col = isProd(b.target) ? 1 : 0; w.task = `${b.target || '출고장'}${b.target ? ' 자리' : ''}로 옮기는 중`;
+    const col = isProd(b.target) ? 1 : 0; w.task = b.target ? words(`Stacking it with ${b.target}`, `${b.target} 자리로 옮기는 중`) : words('Taking it to shipping', '출고장으로 옮기는 중');
     await this.step(w, col ? 12.4 : 10.95, LANE, 0, b); this.free('st', 4);
     const s = this.shelve(b), there = this.rack[s]!; this.rack[s] = null;
     Object.assign(b, slot(s), { ms: this.still ? 0 : 520 }); Object.assign(w, { mode: 'carry', face: '+x' }); this.up(); await this.sleep(b.ms + 30);
     this.rack[s] = there; this.boxes = this.boxes.filter((x) => x !== b);
-    Object.assign(w, { mode: 'stand', task: `${b.target ? `${b.target} ` : ''}배포 완료` }); this.up(); await this.sleep(1100);
+    Object.assign(w, { mode: 'stand', task: b.target ? words(`${b.target} deploy finished`, `${b.target} 배포 완료`) : words('Deploy finished', '배포 완료') }); this.up(); await this.sleep(1100);
   }
   private async breakDown(w: Worker, b: Box, at: number) {
-    b.fail = true; Object.assign(w, { mode: 'stand', kind: 'fail', task: this.run(w.id, b.key)?.state === 'cancelled' ? '배포 취소됨' : `${STATIONS[at]} 실패` });
+    b.fail = true; Object.assign(w, { mode: 'stand', kind: 'fail', task: this.run(w.id, b.key)?.state === 'cancelled' ? words('Deploy cancelled', '배포 취소됨') : words(`${STATIONS[at]!.en} failed`, `${STATIONS[at]!.ko} 실패`) });
     this.up(); await this.sleep(1300);
-    if (!this.hold.fix.includes(false)) { w.task = '수리실 자리 기다리는 중'; this.up(); }
+    if (!this.hold.fix.includes(false)) { w.task = words('Waiting for a repair bench', '수리실 자리 기다리는 중'); this.up(); }
     const k = await this.take('fix');
     this.later(() => { b.zi = 82 + 2 * at; this.up(); }, this.span(at === 3 ? 0.85 : 0.45, 1.7));
     await this.ride(w, b, ST[at]! + 1.05);
-    Object.assign(w, { failBox: b, fixSpot: k, task: '수리실로 옮기는 중' });
+    Object.assign(w, { failBox: b, fixSpot: k, task: words('Taking it to repair', '수리실로 옮기는 중') });
     this.later(() => { this.free('st', at); this.lamp[at] = 'off'; this.up(); }, 500);
     await this.go(w, FIX_X[k]!, 1.45, DOOR.fix, b);
     Object.assign(b, { ms: 220, x: FIX_BOX[k], y: 2.42, z: TABLE, zi: 32 + k }); w.mode = 'stand'; this.up(); await this.sleep(220);
@@ -499,7 +519,7 @@ export class Factory {
     return [0, 1, 2, 3].map((k) => one(r ? r.steps[k]! : 'none')).join(' ');
   }
   parcel = (b: Box): ParcelLook => ({ stage: b.stage, linkOnly: b.linkOnly, latest: b.latest, fail: b.fail, target: b.target, prod: isProd(b.target), tone: b.tone });
-  room(w: Worker) { return w.y > 4.8 ? (w.x > 10.8 ? '출고장' : '포장 라인') : w.x < 3.8 ? '충전실' : w.x < 7.4 ? 'PR 검수실' : w.x < 10.4 ? '이슈 접수대' : '수리실'; }
+  room(w: Worker) { return w.y > 4.8 ? (w.x > 10.8 ? ROOMS.ship : ROOMS.line) : w.x < 3.8 ? ROOMS.charge : w.x < 7.4 ? ROOMS.pr : w.x < 10.4 ? ROOMS.issue : ROOMS.fix; }
   /** Where a name tag hangs from its owner: shift and layer. Keeps faces, the wall board and the signal tower clear. */
   tag(w: Worker): [string, number, number?] {
     if (!w.task) return ['-30%', -12];
@@ -516,4 +536,4 @@ export const failedRun = (r: Repo): Run | undefined => {
   const bad = (x?: Run) => (x && (x.state === 'bad' || x.state === 'cancelled') ? x : undefined), newest = (list: Run[]) => list.sort((a, b) => b.at.localeCompare(a.at))[0];
   return bad(newest(r.runs.filter((x) => x.kind === 'deploy'))) ?? r.runs.find((x) => x.kind === 'ci' && x.pr !== null && bad(x)) ?? bad(newest(r.runs.filter((x) => x.kind === 'ci' && x.pr === null)));
 };
-export const PULL_WORD: Record<Pull['status'], string> = { ci: '테스트 중', cifail: '테스트 실패', review: '리뷰 대기', fix: '수정 대기', merge: '머지 대기' };
+export const PULL_WORD: Record<Pull['status'], Words> = { ci: words('testing', '테스트 중'), cifail: words('tests failed', '테스트 실패'), review: words('needs review', '리뷰 대기'), fix: words('needs changes', '수정 대기'), merge: words('ready to merge', '머지 대기') };

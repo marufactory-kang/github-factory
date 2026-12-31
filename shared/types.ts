@@ -1,5 +1,7 @@
 // What the server tells the browser. One snapshot holds everything one person is allowed to see.
 
+import type { Text, Words } from './text.ts';
+
 /** none: the workflow has no such step. wait: not reached yet. */
 export type StepState = 'none' | 'wait' | 'run' | 'ok' | 'skip' | 'bad';
 export type RunState = 'queued' | 'waiting' | 'running' | 'ok' | 'bad' | 'cancelled';
@@ -49,21 +51,21 @@ export interface Repo {
   pulls: Pull[];
   runs: Run[];
   issues: number[];
-  error: string;
+  error: Text;
 }
 
 export interface Person {
   login: string;
   /** Desk number, or -1 when all desks are taken. */
   seat: number;
-  say: string;
+  say: Text;
 }
 
 export interface LogLine {
   id: number;
   at: string;
   name: string;
-  text: string;
+  text: Words;
   bad: boolean;
 }
 

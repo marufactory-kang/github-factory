@@ -1,7 +1,9 @@
 // The factory itself: floor, walls, rooms, line. Drawn once; the few parts that change take their values as props.
 import { memo, type CSSProperties, type ReactNode } from 'react';
 import { all, d, iso, kit, line, n, path, seg, type Pt } from './kit.tsx';
-import { CI_LAMP, DOCK, H, HOME, ST, W } from '../engine/world.ts';
+import { STATIONS } from '../../shared/order.ts';
+import { CI_LAMP, DOCK, H, HOME, ROOMS, ST, W, WAITS } from '../engine/world.ts';
+import { type Lang } from '../lang.ts';
 import { DEPTH as FY, Way } from './Door.tsx';
 
 export const P = iso(50, 472, 201), K = kit(P);
@@ -153,11 +155,11 @@ const Supplies = memo(() => <Layer z={94} defs={<defs><Blur id="soft3" size={4} 
 const Text = ({ at, plane, size, color, children }: { at: Pt; plane: 'wall' | 'floor'; size: number; color: string; children: string }) => (
   <div className="lettering" style={{ left: `${n(at[0])}px`, top: `${n(at[1])}px`, transform: plane === 'wall' ? 'matrix(.866,.5,0,1,0,0)' : 'matrix(.866,.5,-.866,.5,0,0)', fontSize: size, color }}>{children}</div>
 );
-export const Lettering = memo(() => (
+export const Lettering = memo(({ lang }: { lang: Lang }) => (
   <>
-    {([['충전실', 0.4], ['PR 검수실', 4.3], ['CI', 6.93], ['이슈 접수대', 8.35], ['수리실', 11.1]] as const).map(([t, x]) => <Text key={t} at={P(x, 0, 2.74)} plane="wall" size={17} color="#3F454A">{t}</Text>)}
-    {['리뷰', '수정', '머지'].map((t, i) => <Text key={t} at={P(4.13 + i * 0.84, 0.06, 2.2)} plane="wall" size={12} color="#F3F3F0">{t}</Text>)}
-    {([['출고장', 9.4, 8.05, 24], ['DEV', 11.55, 8.3, 18], ['PROD', 12.72, 8.3, 18]] as const).map(([t, x, y, s]) => <Text key={t} at={P(x, y, 0)} plane="floor" size={s} color="#6D7370">{t}</Text>)}
+    {([[ROOMS.charge[lang], 0.4], [ROOMS.pr[lang], 4.3], ['CI', 6.93], [ROOMS.issue[lang], 8.35], [ROOMS.fix[lang], 11.1]] as const).map(([t, x]) => <Text key={t} at={P(x, 0, 2.74)} plane="wall" size={17} color="#3F454A">{t}</Text>)}
+    {WAITS.map((w, i) => <Text key={i} at={P(4.13 + i * 0.84, 0.06, 2.2)} plane="wall" size={lang === 'en' ? 10 : 12} color="#F3F3F0">{w[lang]}</Text>)}
+    {([[ROOMS.ship[lang], 9.4, 8.05, lang === 'en' ? 18 : 24], ['DEV', 11.55, 8.3, 18], ['PROD', 12.72, 8.3, 18]] as const).map(([t, x, y, s]) => <Text key={t} at={P(x, y, 0)} plane="floor" size={s} color="#6D7370">{t}</Text>)}
   </>
 ));
-export const LineLettering = memo(() => <>{['체크아웃', '빌드', '아티팩트', '서버 업로드', '링크 연결'].map((t, i) => <Text key={t} at={P([0.65, 2.65, 4.75, 6.8, 8.95][i]!, 7.14, 0)} plane="floor" size={18} color="#3F454A">{t}</Text>)}</>);
+export const LineLettering = memo(({ lang }: { lang: Lang }) => <>{STATIONS.map((s, i) => <Text key={i} at={P([0.65, 2.65, 4.75, 6.8, 8.95][i]!, 7.14, 0)} plane="floor" size={18} color="#3F454A">{s[lang]}</Text>)}</>);

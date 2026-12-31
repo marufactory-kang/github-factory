@@ -55,7 +55,7 @@ interface Job { id: number; wf: 'deploy' | 'ci'; event: string; branch: string; 
 interface Repo { id: number; name: string; ci: boolean; build: boolean; admins: string[]; prs: Pr[]; jobs: Job[]; issues: number[]; next: number }
 
 const OWNER = 'octo-org', iso = (ms: number) => new Date(ms).toISOString(), hash = (s: string) => createHash('sha1').update(s).digest('hex');
-const TITLES = [['자막 목록 순서 변경', 'feature/caption-order'], ['재생 속도 메뉴 키보드 조작', 'feature/speed-menu-keys'], ['연결이 끊기면 다시 시도', 'feature/reconnect'], ['쓰지 않는 스타일 정리', 'chore/unused-css'], ['전체 화면 버튼이 사라지는 문제 수정', 'fix/fullscreen-button']];
+const TITLES = [['Reorder the caption list', 'feature/caption-order'], ['Keyboard control for the speed menu', 'feature/speed-menu-keys'], ['Retry when the connection drops', 'feature/reconnect'], ['Remove unused styles', 'chore/unused-css'], ['Fix the vanishing full screen button', 'fix/fullscreen-button']];
 
 export const startMock = (port: number, speed = 1) => {
   let runId = 9000, shas = 0;
@@ -133,12 +133,13 @@ export const startMock = (port: number, speed = 1) => {
       if (status === 200 && req.method === 'GET' && req.headers['if-none-match'] === etag) { res.writeHead(304); return res.end(); }
       res.writeHead(status, { 'content-type': `${type}; charset=utf-8`, etag }); res.end(status === 204 ? undefined : out);
     };
-    const page = (title: string, inner: string) => send(200, `<!doctype html><html lang="ko"><meta name="viewport" content="width=device-width"><title>${title}</title><style>body{max-width:480px;margin:15vh auto;padding:0 20px;font:17px/1.6 sans-serif}a,button{display:block;box-sizing:border-box;width:100%;margin:10px 0;padding:12px;border:1px solid #7d8487;border-radius:4px;background:#fff;color:#23272b;font:inherit;text-align:center;text-decoration:none;cursor:pointer}</style><h1>${title}</h1>${inner}`, 'text/html');
+    const page = (title: string, inner: string) => send(200, `<!doctype html><html lang="en"><meta name="viewport" content="width=device-width"><title>${title}</title><style>body{max-width:480px;margin:15vh auto;padding:0 20px;font:17px/1.6 sans-serif}a,button{display:block;box-sizing:border-box;width:100%;margin:10px 0;padding:12px;border:1px solid #7d8487;border-radius:4px;background:#fff;color:#23272b;font:inherit;text-align:center;text-decoration:none;cursor:pointer}</style><h1>${title}</h1>${inner}`, 'text/html');
 
+    if (req.method === 'DELETE' && /^\/applications\/[^/]+\/token$/.test(path)) return send(204, ''); // sign-out
     if (path === '/login/oauth/authorize') {
       const to = (login: string) => { const u = new URL(url.searchParams.get('redirect_uri')!), code = hash(`${login}${Math.random()}`); codes.set(code, { login, challenge: url.searchParams.get('code_challenge')! }); u.searchParams.set('code', code); u.searchParams.set('state', url.searchParams.get('state')!); return u.href; };
       const no = new URL(url.searchParams.get('redirect_uri')!); no.searchParams.set('error', 'access_denied');
-      return page('데모 계정 고르기', `<p>실제로는 이 자리에 GitHub 로그인 화면이 나옵니다. monalisa는 저장소 2개에서만 admin입니다.</p>${all.map((l) => `<a href="${to(l)}">${l}</a>`).join('')}<a href="${no.href}">취소</a>`);
+      return page('Choose a demo account', `<p>For real, GitHub’s sign-in page comes here. monalisa is an admin of only two repositories.</p>${all.map((l) => `<a href="${to(l)}">${l}</a>`).join('')}<a href="${no.href}">Cancel</a>`);
     }
     if (path === '/login/oauth/access_token') {
       const b = body(), got = codes.get(b.code); codes.delete(b.code);
@@ -150,7 +151,7 @@ export const startMock = (port: number, speed = 1) => {
       const r = repos.find((x) => x.name === web[1]), p = r?.prs.find((x) => x.number === Number(web[2]));
       if (!r || !p) return send(404, 'not found', 'text/plain');
       if (req.method === 'POST') act({ type: body().type, repo: r.id, n: p.number, by: 'octocat' });
-      return page(`${r.name} #${p.number}`, `<p>${p.title}</p><p>실제로는 GitHub의 PR 화면이 열립니다. 여기서 고른 결과가 공장에 반영됩니다.</p>${p.open ? `<form method="post">${[['approve', '승인'], ['change', '변경 요청'], ['commit', '수정 커밋'], ['merge', '머지']].map(([v, t]) => `<button name="type" value="${v}">${t}</button>`).join('')}</form>` : '<p>닫힌 PR입니다.</p>'}`);
+      return page(`${r.name} #${p.number}`, `<p>${p.title}</p><p>For real, the PR opens on GitHub. What you choose here shows up in the factory.</p>${p.open ? `<form method="post">${[['approve', 'Approve'], ['change', 'Request changes'], ['commit', 'Push changes'], ['merge', 'Merge']].map(([v, t]) => `<button name="type" value="${v}">${t}</button>`).join('')}</form>` : '<p>This PR is closed.</p>'}`);
     }
     if (!me) return send(401, { message: 'Bad credentials' });
     if (path === '/user') return send(200, { login: me });

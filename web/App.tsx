@@ -1,18 +1,20 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api, listen } from './api.ts';
+import { language, onLanguage, t } from './lang.ts';
 import { Factory } from './engine/factory.ts';
 import { Stage } from './scene/Stage.tsx';
 import { Home } from './panel/Home.tsx';
 import { OrderSheet } from './panel/OrderSheet.tsx';
 import { PullSheet } from './panel/PullSheet.tsx';
 import { RemoveSheet } from './panel/RemoveSheet.tsx';
+import { Settings } from './panel/Settings.tsx';
 import { SignIn, type Trouble } from './panel/SignIn.tsx';
 
-type Open = { what: 'order' | 'remove'; repo: number } | { what: 'pull'; repo: number; n: number } | null;
+type Open = { what: 'settings' } | { what: 'order' | 'remove'; repo: number } | { what: 'pull'; repo: number; n: number } | null;
 const factory = new Factory();
 
 export const App = () => {
-  useSyncExternalStore(factory.subscribe, factory.read);
+  useSyncExternalStore(factory.subscribe, factory.read); useSyncExternalStore(onLanguage, language);
   const [open, setOpen] = useState<Open>(null), [trouble, setTrouble] = useState<Trouble>(''), [lost, setLost] = useState(false), [inside, setInside] = useState(false);
   const back = useRef<HTMLElement | null>(null), home = useRef<HTMLHeadingElement>(null);
 
@@ -35,23 +37,24 @@ export const App = () => {
   useEffect(() => { if (entered && factory.fresh) home.current?.focus({ preventScroll: true }); }, [entered]);
 
   const show = (next: Open) => { if (!open) back.current = document.activeElement as HTMLElement | null; setOpen(next); };
-  const shut = () => { setOpen(null); requestAnimationFrame(() => (back.current?.isConnected ? back.current : home.current)?.focus({ preventScroll: true })); };
+  const shut = (to = '') => { setOpen(null); requestAnimationFrame(() => (document.getElementById(to) ?? (back.current?.isConnected ? back.current : home.current))?.focus({ preventScroll: true })); };
   const signOut = async () => { setInside(false); setOpen(null); void api.logout().catch(() => {}); await factory.leave(); };
 
   const s = factory.snap, cam = factory.camera(), pulls = s?.repos.flatMap((r) => r.pulls.map((p) => ({ repo: r, p }))) ?? [];
-  const chosen = open && s?.repos.find((r) => r.id === open.repo);
-  const gone = !!open && open.what !== 'pull' && !!s && !chosen; // someone took the repository out meanwhile
-  useEffect(() => { if (gone) shut(); }, [gone]);
+  const chosen = open && 'repo' in open && s?.repos.find((r) => r.id === open.repo);
+  const gone = (open?.what === 'order' || open?.what === 'remove') && !!s && !chosen; // someone took the repository out meanwhile
+  useEffect(() => { if (gone) { if (open?.what === 'remove') setOpen({ what: 'settings' }); else shut(); } }, [gone]);
   return (
     <div className={`page${factory.paused ? ' paused' : ''}`}>
       <Stage f={factory} cam={cam} lost={lost} pulls={pulls.length} openPulls={() => { const first = pulls.find((x) => x.p.status === 'review') ?? pulls[0]; if (first) show({ what: 'pull', repo: first.repo.id, n: first.p.n }); }} />
       <main className="panel" style={{ justifyContent: factory.gate ? 'center' : 'flex-start' }}>
         {factory.gate ? (factory.gate === 'wait' ? null : <SignIn gate={factory.gate} trouble={trouble} style={cam.signIn} />)
-          : !s ? <p className="hint" role="status">공장 상태를 불러오는 중입니다.</p>
+          : !s ? <p className="hint" role="status">{t('Loading the factory.', '공장 상태를 불러오는 중입니다.')}</p>
           : open?.what === 'order' && chosen ? <OrderSheet key={chosen.id} repo={chosen} by={s.me} close={shut} />
-          : open?.what === 'remove' && chosen ? <RemoveSheet key={chosen.id} repo={chosen} close={shut} />
+          : open?.what === 'remove' && chosen ? <RemoveSheet key={chosen.id} repo={chosen} close={() => setOpen({ what: 'settings' })} />
+          : open?.what === 'settings' ? <Settings f={factory} s={s} remove={(repo) => setOpen({ what: 'remove', repo })} close={() => shut('settings')} />
           : open?.what === 'pull' && pulls.length ? <PullSheet list={pulls} at={open} pick={(repo, n) => setOpen({ what: 'pull', repo, n })} close={shut} />
-          : <Home f={factory} s={s} heading={home} signOut={signOut} order={(repo) => show({ what: 'order', repo })} remove={(repo) => show({ what: 'remove', repo })} pull={(repo, n) => show({ what: 'pull', repo, n })} />}
+          : <Home f={factory} s={s} heading={home} signOut={signOut} order={(repo) => show({ what: 'order', repo })} settings={() => show({ what: 'settings' })} pull={(repo, n) => show({ what: 'pull', repo, n })} />}
       </main>
     </div>
   );

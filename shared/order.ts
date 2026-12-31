@@ -1,7 +1,8 @@
+import { words } from './text.ts';
 import { evaluate } from './expr.ts';
 import type { OrderForm, OrderValues, OrderWorkflow } from './types.ts';
 
-export const STATIONS = ['체크아웃', '빌드', '아티팩트', '서버 업로드', '링크 연결'];
+export const STATIONS = [words('Checkout', '체크아웃'), words('Build', '빌드'), words('Artifact', '아티팩트'), words('Upload', '서버 업로드'), words('Link', '링크 연결')];
 export const isProd = (target: string) => /prod|운영/i.test(target);
 
 /** The input that says where a deploy goes: the choice that offers production, or else the first choice. */

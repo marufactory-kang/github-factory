@@ -55,10 +55,10 @@ export const Door = memo(({ open }: { open: boolean }) => {
 // Desk seen from a seat at the origin; the person faces +x across it.
 const k = kit(iso(U, 0, 0));
 export const Chair = memo(() => all(k.box(-0.03, -0.03, 0, 0.06, 0.06, 0.24, 'graphite'), k.box(-0.2, -0.2, 0.22, 0.4, 0.4, 0.06, 'sofa'), k.box(-0.25, -0.2, 0.3, 0.05, 0.4, 0.42, 'sofa')));
-export const Desk = memo(({ mine, slip, lit }: { mine: boolean; slip: boolean; lit: boolean }) => {
+export const Desk = memo(({ mine, slip, lit, cup }: { mine: boolean; slip: boolean; lit: boolean; /** Still on the desk, not in a hand. */ cup: boolean }) => {
   const c = lit ? '#E2B95C' : '#6D757A';
   return all(...([[0.33, -0.33], [0.33, 0.29], [0.76, -0.33], [0.76, 0.29]] as const).map(([x, y]) => k.box(x, y, 0, 0.04, 0.04, 0.5, 'graphite')), k.box(0.3, -0.36, 0.5, 0.52, 0.72, 0.05, 'walnut'),
     k.wx(-0.36, 0.5, 0.72, 0.05, 0.821, mine ? '#A98C55' : '#8D918E'), k.flat(0.4, -0.2, 0.18, 0.28, 0.552, '#C5C8C4'), k.box(0.58, -0.2, 0.552, 0.02, 0.28, 0.2, 'graphite'),
     slip ? all(k.flat(0.36, 0.13, 0.26, 0.18, 0.555, '#FFFFFF'), k.flat(0.39, 0.16, 0.18, 0.025, 0.557, '#8D918E'), k.flat(0.39, 0.21, 0.14, 0.025, 0.557, '#8D918E')) : null,
-    k.box(0.68, 0.18, 0.55, 0.1, 0.1, 0.04, 'graphite'), k.box(0.69, 0.19, 0.59, 0.08, 0.08, 0.1, [c, c, c]));
+    cup && k.box(0.68, 0.18, 0.55, 0.1, 0.1, 0.04, 'graphite'), cup && k.box(0.69, 0.19, 0.59, 0.08, 0.08, 0.1, [c, c, c]));
 });
