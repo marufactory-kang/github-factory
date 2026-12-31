@@ -2,7 +2,7 @@
 import { memo, type CSSProperties, type ReactNode } from 'react';
 import { all, d, iso, kit, line, n, path, seg, type Pt } from './kit.tsx';
 import { STATIONS } from '../../shared/order.ts';
-import { CI_LAMP, DOCK, H, HOME, ROOMS, ST, W, WAITS } from '../engine/world.ts';
+import { CI_LAMP, DOCK, GLASS, H, HOME, inner, ROOMS, ST, TABLES, W, WAITS } from '../engine/world.ts';
 import { type Lang } from '../lang.ts';
 import { DEPTH as FY, Way } from './Door.tsx';
 
@@ -42,19 +42,17 @@ const Ground = memo(() => all(
   line([P(0.4, 0.03, 1.72), P(3.4, 0.03, 1.72)], '#A98C55', 2.4), segs([0.8, 1.5, 2.2, 2.9].map((x) => [P(x, 0.03, 1.72), P(x, 0.03, DK + 0.62)]), '#A98C55', 1.6),
 ));
 const PullRoom = memo(() => all(
-  glass(3.8),
   box(4.02, 0, 0.98, 2.6, 0.06, 1.24, ['#51575C', '#2B3034', '#1D2023']),
   segs([4.92, 5.76].map((x) => [P(x, 0.06, 1.06), P(x, 0.06, 2.14)]), '#51575C', 1.4), line([P(4.1, 0.06, 1.92), P(6.54, 0.06, 1.92)], '#51575C', 1.4),
   flat(4.15, 0.3, 2.5, 0.2, DK, '#8E7E69', shade(0.35)), box(4.2, 0, DK, 2.4, 0.34, 0.5, 'paper'),
   segs([...[4.8, 5.4, 6.0].map((x): [Pt, Pt] => [P(x, 0.34, DK), P(x, 0.34, DK + 0.5)]), [P(4.2, 0.34, DK + 0.25), P(6.6, 0.34, DK + 0.25)]], '#B4B7B3', 1),
   path([4.2, 4.8, 5.4, 6.0].flatMap((x) => [0.08, 0.33].map((z) => wyD(x + 0.2, DK + z, 0.2, 0.05, 0.345))).join(''), '#A98C55'),
-  glass(7.4),
 ));
 const holes = range(15).map((i) => [Math.floor(i / 3), i % 3] as const);
 const Rest = memo(() => all(
   // issue room: pigeonholes
   box(8.35, 0, 1.2, 1.75, 0.3, 1.0, 'walnut'), path(holes.map(([c, r]) => wyD(8.42 + c * 0.33, 1.27 + r * 0.31, 0.29, 0.25, 0.3)).join(''), '#3B2E27'),
-  path(holes.filter(([c, r]) => (c * 2 + r * 3) % 4 === 0).map(([c, r]) => wyD(8.46 + c * 0.33, 1.27 + r * 0.31, 0.2, 0.13, 0.3)).join(''), '#F4F4F0'), glass(10.4),
+  path(holes.filter(([c, r]) => (c * 2 + r * 3) % 4 === 0).map(([c, r]) => wyD(8.46 + c * 0.33, 1.27 + r * 0.31, 0.2, 0.13, 0.3)).join(''), '#F4F4F0'),
   // repair room: tool rail
   line([P(11.1, 0.04, 2.12), P(12.9, 0.04, 2.12)], '#A98C55', 3), segs([11.3, 11.75, 12.2, 12.65].map((x, i) => [P(x, 0.04, 2.08), P(x, 0.04, [1.55, 1.45, 1.6, 1.5][i])]), '#363B40', 3.4, true),
   path(wyD(11.2, 1.5, 0.2, 0.14, 0.05) + wyD(12.08, 1.53, 0.24, 0.1, 0.05), '#363B40'), box(13.3, 0, 2.0, 0.22, 0.16, 0.3, 'graphite'),
@@ -108,10 +106,18 @@ const Doc = ({ x, s }: { x: number; s: Sheet }) => {
 const Letter = ({ x }: { x: number }) => all(box(x, 2.16, TZ, 0.42, 0.3, 0.05, 'paper'), line([P(x, 2.16, TZ + 0.05), P(x + 0.21, 2.34, TZ + 0.05), P(x + 0.42, 2.16, TZ + 0.05)], '#51575C', 1.3));
 const lp = P(7.0, 2.1, TZ);
 const Desks = memo(() => all(flat(4.75, 2.15, 2.4, 0.85, DK, '#8E7E69', shade(0.35)), table(4.75, 2.0, 2.35, 0.85, 'paper')));
-const Lamp = memo(() => all(<ellipse cx={n(lp[0])} cy={n(lp[1])} rx="6" ry="3.4" fill="#8C7242" />, <path d={`M${n(lp[0])} ${n(lp[1])}v-30l-17 -7`} fill="none" stroke="#A98C55" strokeWidth="2" />, <path d={`M${n(lp[0] - 24)} ${n(lp[1] - 34)}l5 -7l7 2.6l1 8z`} fill="#CDAE74" />,
-  flat(8.3, 2.15, 1.75, 0.8, DK, '#8E7E69', shade(0.35)), box(8.3, 2.0, DK, 1.75, 0.7, 0.5, 'walnut'), box(8.24, 1.95, DK + 0.5, 1.87, 0.8, 0.07, 'paper')));
+const Lamp = memo(() => all(<ellipse cx={n(lp[0])} cy={n(lp[1])} rx="6" ry="3.4" fill="#8C7242" />, <path d={`M${n(lp[0])} ${n(lp[1])}v-30l-17 -7`} fill="none" stroke="#A98C55" strokeWidth="2" />, <path d={`M${n(lp[0] - 24)} ${n(lp[1] - 34)}l5 -7l7 2.6l1 8z`} fill="#CDAE74" />));
+const Counter = memo(() => all(flat(8.3, 2.15, 1.75, 0.8, DK, '#8E7E69', shade(0.35)), box(8.3, 2.0, DK, 1.75, 0.7, 0.5, 'walnut'), box(8.24, 1.95, DK + 0.5, 1.87, 0.8, 0.07, 'paper')));
 const Bench = memo(() => all(flat(11.3, 2.15, 2.5, 0.9, DK, '#8E7E69', shade(0.35)), table(11.3, 1.95, 2.45, 0.95, 'walnut')));
-export const Tables = ({ sheets, letters }: { sheets: Sheet[]; letters: boolean[] }) => <Layer z={30}><Desks /><Doc x={5.0} s={sheets[0]!} /><Doc x={6.22} s={sheets[1]!} /><Lamp />{letters[0] && <Letter x={8.5} />}{letters[1] && <Letter x={9.4} />}<Bench /></Layer>;
+const Glass = memo(({ x }: { x: number }) => <Layer z={Math.floor(inner(x))}>{glass(x)}</Layer>);
+export const Tables = ({ sheets, letters }: { sheets: Sheet[]; letters: boolean[] }) => (
+  <>
+    <Layer z={TABLES.pr}><Desks /><Doc x={5.0} s={sheets[0]!} /><Doc x={6.22} s={sheets[1]!} /><Lamp /></Layer>
+    <Layer z={TABLES.is}><Counter />{letters[0] && <Letter x={8.5} />}{letters[1] && <Letter x={9.4} />}</Layer>
+    <Layer z={TABLES.fix}><Bench /></Layer>
+    {GLASS.map((x) => <Glass key={x} x={x} />)}
+  </>
+);
 
 // ---------- the line and its machines
 const Rail = memo(() => all(

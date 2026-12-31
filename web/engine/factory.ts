@@ -1,7 +1,7 @@
 // Moves the robots and people. The server says how things stand on GitHub; this walks the floor until the picture agrees.
 import { STATIONS, isProd } from '../../shared/order.ts';
 import type { Pull, PullStatus, Repo, Run, Snapshot, StepState } from '../../shared/types.ts';
-import { AT_WALL, BELT, BESIDE, CI_LAMP, COL, COME, CY, DECK, DESKS, DESK_Y, DOOR, ENTRY, FAR, FIX_BOX, FIX_X, FRONT, GAP, HALL, HOME, IS_X, LANE, MACHINE_LAMP, NEAR, PASS, PR_X, PULL, SPAN, ST, ROOMS, STREET, TABLE, WAITS, depth, lane, slot } from './world.ts';
+import { AT_WALL, BELT, BESIDE, CI_LAMP, COL, COME, CY, DECK, DESKS, DESK_Y, DOOR, ENTRY, FAR, FIX_BOX, FIX_X, FRONT, GAP, GLASS, HALL, HOME, INNER, IS_X, LANE, MACHINE_LAMP, NEAR, PASS, PR_X, PULL, SPAN, ST, ROOMS, STREET, TABLE, TABLES, WAITS, depth, lane, slot } from './world.ts';
 import { words, type Text, type Words } from '../../shared/text.ts';
 import { ANTIC_MS, DESK_ANTICS, DOCK_ANTICS, type Antic } from './antics.ts';
 import type { ParcelLook } from '../scene/Parcel.tsx';
@@ -24,6 +24,8 @@ interface Paper { repo: number; n: number; col: number; st: PullStatus | 'new'; 
 export type Gate = 'wait' | 'out' | 'check' | 'in' | 'leave' | '';
 type Room = 'st' | 'pr' | 'is' | 'fix';
 
+/** Just inside a room, past the end of its glass wall. */
+const IN = INNER - 0.05;
 const COLUMN: Record<string, number> = { review: 0, fix: 1, merge: 2 };
 const CHECKS = [words('CI: checking out', 'CI 체크아웃 중'), words('CI: setting up', 'CI 환경 준비하는 중'), words('Installing packages', '의존성 설치하는 중'), words('Running tests', '테스트 돌리는 중')];
 const over = (r?: Run) => !r || r.state === 'ok' || r.state === 'bad' || r.state === 'cancelled';
@@ -248,7 +250,7 @@ export class Factory {
     const last = deploys.at(-1), spot = this.hold.fix.indexOf(false);
     if (last && over(last) && last.state !== 'ok' && spot >= 0) {
       const at = Math.max(0, last.steps.indexOf('bad')), b = this.box(w, last, Math.max(1, at)); this.hold.fix[spot] = true;
-      Object.assign(b, { fail: true, x: FIX_BOX[spot]!, y: 2.42, z: TABLE, zi: 32 + spot }); this.boxes.push(b);
+      Object.assign(b, { fail: true, x: FIX_BOX[spot]!, y: 2.42, z: TABLE, zi: TABLES.fix + 1 + spot }); this.boxes.push(b);
       Object.assign(w, { failBox: b, fixSpot: spot, kind: 'fail', chip: b.target, x: FIX_X[spot]!, y: 1.45, door: DOOR.fix, zi: depth(FIX_X[spot]!, 1.45), mode: 'work', tool: true, task: words('Reading the failure log', '실패 로그 확인 중') });
     }
     for (const p of r.pulls) this.papers.push({ repo: r.id, n: p.n, col: COLUMN[p.status] ?? -1, st: p.status === 'ci' ? 'new' : p.status, busy: false, tone: w.tone[0] });
@@ -337,8 +339,8 @@ export class Factory {
     const low = y > 4.8, wasLow = w.y > 4.8, to = (a: number, b: number, z = DECK) => this.step(w, a, b, z, box);
     if (y < 3.1 && w.y < 3.1 && door === w.door) { await to(w.x, Math.min(w.y, y)); await to(x, w.y); await to(x, y); w.zi = depth(x, y); return; }
     if (low && wasLow) return to(x, y, 0);
-    if (wasLow) { await to(w.x, 4.7, 0); await to(w.x, 3.9); await to(w.x, HALL); } else if (w.y < 3.1) { await to(w.door, w.y); await to(w.door, HALL); }
-    if (low) { await to(x, HALL); await to(x, 3.9); await to(x, 4.7, 0); await to(x, y, 0); } else { await to(door, HALL); await to(door, y); await to(x, y); w.door = door; w.zi = depth(x, y); }
+    if (wasLow) { await to(w.x, 4.7, 0); await to(w.x, 3.9); await to(w.x, HALL); } else if (w.y < 3.1) { await to(w.door, w.y); if (w.y < IN) await to(w.door, IN); await to(w.door, HALL); } // behind the glass until past its end
+    if (low) { await to(x, HALL); await to(x, 3.9); await to(x, 4.7, 0); await to(x, y, 0); } else { await to(door, HALL); await to(door, IN); await to(door, y); await to(x, y); w.door = door; w.zi = depth(x, y); }
   }
 
   // ---- pull requests
@@ -509,7 +511,7 @@ export class Factory {
     Object.assign(w, { failBox: b, fixSpot: k, task: words('Taking it to repair', '수리실로 옮기는 중') });
     this.later(() => { this.free('st', at); this.lamp[at] = 'off'; this.up(); }, 500);
     await this.go(w, FIX_X[k]!, 1.45, DOOR.fix, b);
-    Object.assign(b, { ms: 220, x: FIX_BOX[k], y: 2.42, z: TABLE, zi: 32 + k }); w.mode = 'stand'; this.up(); await this.sleep(220);
+    Object.assign(b, { ms: 220, x: FIX_BOX[k], y: 2.42, z: TABLE, zi: TABLES.fix + 1 + k }); w.mode = 'stand'; this.up(); await this.sleep(220);
   }
 
   // ---- what the picture and the panel ask
@@ -519,14 +521,14 @@ export class Factory {
     return [0, 1, 2, 3].map((k) => one(r ? r.steps[k]! : 'none')).join(' ');
   }
   parcel = (b: Box): ParcelLook => ({ stage: b.stage, linkOnly: b.linkOnly, latest: b.latest, fail: b.fail, target: b.target, prod: isProd(b.target), tone: b.tone });
-  room(w: Worker) { return w.y > 4.8 ? (w.x > 10.8 ? ROOMS.ship : ROOMS.line) : w.x < 3.8 ? ROOMS.charge : w.x < 7.4 ? ROOMS.pr : w.x < 10.4 ? ROOMS.issue : ROOMS.fix; }
+  room(w: Worker) { return w.y > 4.8 ? (w.x > 10.8 ? ROOMS.ship : ROOMS.line) : w.x < GLASS[0] ? ROOMS.charge : w.x < GLASS[1] ? ROOMS.pr : w.x < GLASS[2] ? ROOMS.issue : ROOMS.fix; }
   /** Where a name tag hangs from its owner: shift and layer. Keeps faces, the wall board and the signal tower clear. */
   tag(w: Worker): [string, number, number?] {
     if (!w.task) return ['-30%', -12];
     if (w.y > 4.8) return ['-14%', 0];
-    if (w.failBox && w.x > 12) return w.fixSpot ? [`${-(w.name.length * 6.4 - 58)}px`, 0] : ['-95%', -16];
-    if (w.x > 7.4) return ['-82%', 0];
-    if (w.x < 3.8 || w.y > 2.6) return ['-58%', 0];
+    if (w.failBox && w.x > 12) return w.fixSpot ? [`${-(w.name.length * 6.4 - 58)}px`, -36] : ['-102%', -16];
+    if (w.x > GLASS[1]) return ['-82%', 0];
+    if (w.x < GLASS[0] || w.y > INNER) return ['-58%', 0];
     return w.y < 1.2 ? ['-92%', 0] : w.x < 6 ? ['calc(-100% + 3px)', 0] : ['-42%', 0, 9];
   }
 }
