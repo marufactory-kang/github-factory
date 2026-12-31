@@ -88,7 +88,7 @@ export class Factory {
   }
   stageRef = (el: HTMLElement | null) => {
     this.ro?.disconnect(); this.ro = null; this.stage = el;
-    if (el) { this.ro = new ResizeObserver(() => this.measure()); this.ro.observe(el); this.measure(); }
+    if (el) { this.ro = new ResizeObserver(() => this.measure()); this.ro.observe(el); if (el.previousElementSibling) this.ro.observe(el.previousElementSibling); this.measure(); }
   };
 
   // ---- the view
@@ -116,10 +116,13 @@ export class Factory {
     // Where the pair starts, how far the sign-in moves out of the side panel to join the door, and the sideways place of the drawing.
     const art = (SPAN[1] - SPAN[0]) * Math.min(far / FAR.h, vw / FAR.w), pad = Math.max(16, Math.min(34, page * 0.017)), start = (page - art - GAP - (page - vw - 2 * pad)) / 2;
     const camX = page && !this.close ? start - side - SPAN[0] * near : vw / 2 - side - view.x * near;
+    // How high the floor sits: nothing is drawn in its top 80, and the arch at 286 stays below the heading. In a narrow scene
+    // the first line of the heading (up to 345 across, 68 above its foot) reaches over the name tags in the charging room, so those stay below it.
+    const rise = off ? Math.max(8 - 80 * scale, head + 18 - 286 * scale, side + 368 * scale < 345 ? head - 68 - 90 * scale : -Infinity) : 0;
     return {
       signIn: { maxWidth: page ? 'none' : 420, transform: `translateX(${r1(page && this.cover ? Math.min(0, start + art + GAP - vw - pad) : 0)}px)`, opacity: this.close ? 0 : 1, transition: this.close ? 'opacity 350ms ease-out' : glide('transform') },
       veil: { opacity: off ? 0 : 1, visibility: off ? ('hidden' as const) : ('visible' as const), transition: fade ? `opacity ${fade}${off ? ', visibility 0s linear 700ms' : ''}` : 'none' },
-      stage: { marginTop: !off ? -head : scale > 0.94 ? -166 : -84, transition: glide('margin-top'), overflowX: off && !this.moving ? ('auto' as const) : ('hidden' as const) },
+      stage: { marginTop: Math.round(rise - head), transition: glide('margin-top'), overflowX: off && !this.moving ? ('auto' as const) : ('hidden' as const) },
       frame: { width: Math.round(1100 * scale), height: off ? Math.round(880 * scale) : vh, transition: glide('height') },
       drawing: { transform: off ? `translate(0px, 0px) scale(${scale})` : `translate(${r1(camX)}px, ${r1(vh / 2 - view.y * near)}px) scale(${near})`, transition: glide('transform') },
       doorZ: off && !this.moving ? 125 : 301,
